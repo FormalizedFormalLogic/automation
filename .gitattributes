@@ -1,0 +1,2 @@
+# Count the directions, which are all Markdown, in the language statistics.
+*.md linguist-detectable linguist-documentation=false
