@@ -41,12 +41,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/review.py prepare \
+          python3 reviewbot/review.py prepare \
             --repo "$GITHUB_REPOSITORY_OWNER/$REPOSITORY" --pr "$PR" --work "$RUNNER_TEMP/work"
       - name: Ask the model
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: python3 scripts/review.py generate --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/review.json"
+        run: python3 reviewbot/review.py generate --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/review.json"
       - uses: actions/upload-artifact@v7
         with:
           name: review
@@ -81,7 +81,7 @@ jobs:
         if: needs.generate.result == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: python3 scripts/review.py post --in review/review.json
+        run: python3 reviewbot/review.py post --in review/review.json
       - name: Say that it failed
         if: needs.generate.result != 'success'
         env:

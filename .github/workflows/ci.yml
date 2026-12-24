@@ -15,8 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m unittest discover -s scripts -v
+      - run: python3 -m unittest discover -s reviewbot -v
       - run: node --test
-        working-directory: worker
+        working-directory: reviewbot/worker
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest

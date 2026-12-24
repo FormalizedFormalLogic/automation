@@ -24,7 +24,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
 API = "https://api.github.com"
 MARKER = "<!-- ffl-automaton:review -->"
 KINDS = {
@@ -43,7 +44,7 @@ class TooLarge(Exception):
 
 
 def settings() -> dict:
-    return tomllib.loads((ROOT / "review.toml").read_text())
+    return tomllib.loads((HERE / "config.toml").read_text())
 
 
 # GitHub
@@ -267,7 +268,7 @@ def select(findings: list, verdicts: list, limit: int) -> list:
 
 def ask(model: dict, work: Path, limit: int) -> list:
     adapter = ADAPTERS[model["adapter"]]
-    schemas = ROOT / "schemas"
+    schemas = HERE / "schemas"
     findings = adapter(review_prompt(), work, schemas / "findings.json", model)["findings"]
     print(f"{len(findings)} candidates", file=sys.stderr)
     if not findings:

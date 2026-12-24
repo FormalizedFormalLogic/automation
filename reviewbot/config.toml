@@ -1,5 +1,5 @@
 # Settings of the automated review. Nothing outside this file and the adapters in
-# scripts/review.py depends on which model is behind it.
+# review.py depends on which model is behind it.
 
 # Tried in this order; the next one is used when the previous one fails.
 models = ["claude"]

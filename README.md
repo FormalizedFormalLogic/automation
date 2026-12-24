@@ -64,7 +64,7 @@ jobs:
 
 ## Review
 
-Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. The [worker](worker/README.md) receives the comment and starts [`review.yml`](.github/workflows/review.yml); [`review.toml`](review.toml) says which model is used.
+Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. Everything behind it is in [`reviewbot/`](reviewbot): the [worker](reviewbot/worker/README.md) receives the comment and starts [`review.yml`](.github/workflows/review.yml), and [`config.toml`](reviewbot/config.toml) says which model is used.
 
 ## License
 
