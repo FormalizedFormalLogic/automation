@@ -1,0 +1,23 @@
+# Called by the projects on `pull_request`; the title is that of the caller's event.
+name: PR title
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: Check PR title
+    runs-on: ubuntu-latest
+    steps:
+      # Without `repository`, a called workflow checks out its caller.
+      - uses: actions/checkout@v7
+        with:
+          repository: FormalizedFormalLogic/automation
+          ref: main
+      - name: Check the pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/check-pr-title.py

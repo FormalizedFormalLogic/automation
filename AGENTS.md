@@ -1,6 +1,6 @@
 # Guide for coding agents
 
-This repository holds what the FormalizedFormalLogic projects share for working with agents. The directions say how Lean code is written, how existing code is improved, and how work lands. The automation of reviews and dependency updates is to be kept here as well. There is no Lean code.
+This repository holds what the FormalizedFormalLogic projects share for working with agents. The directions say how Lean code is written, how existing code is improved, and how work lands. Workflows the projects call are kept here as well. There is no Lean code.
 
 You are here for one of two reasons:
 
@@ -61,7 +61,7 @@ The directions in https://github.com/FormalizedFormalLogic/automation are bindin
 If they are not available as a local checkout, clone the repository outside this project. If you cannot reach it, say so instead of guessing what it says.
 ```
 
-**Refer to the repository as a whole**, never to a file or a section inside it, wherever a project mentions it: in documents, scripts, error messages and comments. Where things are in here changes often. The one fixed place is this `AGENTS.md`, which leads to the rest.
+**Refer to the repository as a whole**, never to a file or a section inside it, wherever a project mentions it: in documents, scripts, error messages and comments. Where things are in here changes often. The fixed places are this `AGENTS.md`, which leads to the rest, and the workflows and scripts a project calls, listed in `README.md`.
 
 ## Editing this repository
 
@@ -72,5 +72,6 @@ If they are not available as a local checkout, clone the repository outside this
 - **Compile the examples** in one of the projects, and check that every declaration, notation and command named in a rule exists.
 - **Leave out** dates, issue and pull request numbers, names of reviewers, and tables of how the projects differ.
 - **Look for conflicts.** Search the other files for what the new rule contradicts, and settle it in the same change.
+- **Workflows and scripts run in every project from `main`**, so a mistake breaks all of them at once. Test a change, and do not move or rename one without changing its callers.
 - When a file is added, moved or renamed, update the tables above and `README.md`.
 - Everything is in English. One paragraph is one line.
