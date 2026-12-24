@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
-import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { afterEach, test } from "node:test";
-import worker, { appToken, command } from "../src/index.ts";
+import worker, { command } from "../src/index.ts";
 
-const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const pem = (type: "pkcs1" | "pkcs8") => privateKey.export({ type, format: "pem" });
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = {
-  OWNER: "Org", AUTOMATION: "automation", REPOSITORIES: ["Lib"],
-  APP_ID: "1", APP_PRIVATE_KEY: pem("pkcs1"), WEBHOOK_SECRET: "secret",
+  OWNER: "Org",
+  AUTOMATION: "automation",
+  REPOSITORIES: ["Lib"],
+  APP_ID: "1",
+  APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+  WEBHOOK_SECRET: "secret",
 };
 const realFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = realFetch; });
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
 
 const payload = (changes = {}) => ({
   action: "created",
@@ -21,14 +26,17 @@ const payload = (changes = {}) => ({
   ...changes,
 });
 
-function fakeGitHub(permission: string) {
+function fakeGitHub(permission: string, dispatchStatus = 204) {
   const calls: { call: string; body: any }[] = [];
   globalThis.fetch = async (url: any, { method, body }: any) => {
-    const path = url.replace("https://api.github.com", "");
+    const path = String(url).replace("https://api.github.com", "");
     calls.push({ call: `${method} ${path}`, body: body && JSON.parse(body) });
-    if (path.endsWith("/access_tokens")) return Response.json({ token: "t" });
+    if (path.endsWith("/access_tokens")) {
+      const expires_at = new Date(Date.now() + 3600_000).toISOString();
+      return Response.json({ token: "t", expires_at, permissions: {} }, { status: 201 });
+    }
     if (path.endsWith("/permission")) return Response.json({ permission });
-    if (path.endsWith("/dispatches")) return new Response(null, { status: 204 });
+    if (path.endsWith("/dispatches")) return new Response(null, { status: dispatchStatus });
     return Response.json({});
   };
   return calls;
@@ -37,8 +45,8 @@ function fakeGitHub(permission: string) {
 function deliver(data: object, { secret = "secret", event = "issue_comment" } = {}) {
   const body = JSON.stringify(data);
   const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-  const headers = { "X-GitHub-Event": event, "X-Hub-Signature-256": signature };
-  return worker.fetch(new Request("https://x/", { method: "POST", body, headers }), env);
+  const headers = { "X-GitHub-Delivery": "1", "X-GitHub-Event": event, "X-Hub-Signature-256": signature };
+  return worker.fetch(new Request("https://x/", { method: "POST", body, headers }) as any, env);
 }
 
 test("a command stands alone on its line", () => {
@@ -48,24 +56,36 @@ test("a command stands alone on its line", () => {
   assert.equal(command("```\n@ffl-automaton review\n```"), null);
 });
 
-test("starts the workflow for a writer", async () => {
+test("starts the workflow for a writer, with narrow tokens", async () => {
   const calls = fakeGitHub("write");
-  const response = await deliver(payload());
-  assert.equal(await response.text(), "started: review\n");
+  assert.equal((await deliver(payload())).status, 200);
   const dispatch = calls.find(({ call }) => call === "POST /repos/Org/automation/dispatches");
-  assert.deepEqual(dispatch.body, { event_type: "review", client_payload: { repository: "Lib", pr: 3 } });
+  assert.deepEqual(dispatch?.body, { event_type: "review", client_payload: { repository: "Lib", pr: 3 } });
   assert.ok(calls.some(({ call }) => call === "POST /repos/Org/Lib/issues/comments/9/reactions"));
+  const tokens = calls.filter(({ call }) => call.endsWith("/access_tokens")).map(({ body }) => body);
+  assert.deepEqual(tokens, [
+    { repositories: ["Lib"], permissions: { pull_requests: "write" } },
+    { repositories: ["automation"], permissions: { contents: "write" } },
+  ]);
 });
 
 test("does nothing for a reader", async () => {
   const calls = fakeGitHub("read");
-  assert.match(await (await deliver(payload())).text(), /no write access/);
+  assert.equal((await deliver(payload())).status, 200);
   assert.ok(!calls.some(({ call }) => call.includes("dispatches")));
 });
 
-test("refuses a wrong signature", async () => {
+test("reports a failure to GitHub", async (context) => {
+  context.mock.method(console, "error", () => {});
+  fakeGitHub("write", 422);
+  assert.equal((await deliver(payload())).status, 500);
+});
+
+test("refuses a wrong or missing signature", async () => {
   const calls = fakeGitHub("write");
   assert.equal((await deliver(payload(), { secret: "other" })).status, 401);
+  const unsigned = new Request("https://x/", { method: "POST", body: "{}" });
+  assert.equal((await worker.fetch(unsigned as any, env)).status, 401);
   assert.equal(calls.length, 0);
 });
 
@@ -73,20 +93,15 @@ test("ignores everything else", async () => {
   const calls = fakeGitHub("write");
   const bot = { id: 9, body: "@ffl-automaton review", user: { login: "b", type: "Bot" } };
   for (const changes of [
-    { action: "edited" }, { comment: bot }, { issue: { number: 3, state: "open" } },
+    { action: "edited" },
+    { comment: bot },
+    { issue: { number: 3, state: "open" } },
     { issue: { number: 3, state: "closed", pull_request: {} } },
     { repository: { name: "Other", owner: { login: "Org" } } },
     { repository: { name: "Lib", owner: { login: "Else" } } },
-  ]) assert.match(await (await deliver(payload(changes))).text(), /^ignored/);
-  assert.match(await (await deliver({ zen: "" }, { event: "ping" })).text(), /^ignored/);
-  assert.equal(calls.length, 0);
-});
-
-test("signs with either form of the key", async () => {
-  for (const type of ["pkcs1", "pkcs8"] as const) {
-    const [header, claims, signature] = (await appToken("1", pem(type), 1000)).split(".");
-    const check = createVerify("RSA-SHA256").update(`${header}.${claims}`);
-    assert.ok(check.verify(publicKey, signature, "base64url"));
-    assert.deepEqual(JSON.parse(Buffer.from(claims, "base64url")), { iat: 940, exp: 1540, iss: "1" });
+  ]) {
+    assert.equal((await deliver(payload(changes))).status, 200);
   }
+  assert.equal((await deliver({ zen: "" }, { event: "ping" })).status, 200);
+  assert.equal(calls.length, 0);
 });
