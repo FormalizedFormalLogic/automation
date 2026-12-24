@@ -85,7 +85,7 @@ Pull requests are squash-merged, so the title becomes the commit on `main`. Issu
 | `refactor: various cleanups and renames` | `` refactor: `Foo` as a structure `` |
 | `add: finiteness of $S_1$.` | `` add: finiteness of `S₁` `` |
 
-`just check-pr-title "<title>"` checks this locally, and CI on every pull request.
+CI checks the title of every pull request.
 
 ## Pull request bodies
 
