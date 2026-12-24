@@ -50,7 +50,11 @@ function deliver(data: object, { secret = "secret", event = "issue_comment" } = 
 }
 
 test("a command stands alone on its line", () => {
-  assert.equal(command("Thanks.\r\n@ffl-automaton review\r\n"), "review");
+  const english = { name: "review", language: "en" };
+  assert.deepEqual(command("Thanks.\r\n@ffl-automaton review\r\n"), english);
+  assert.deepEqual(command("@ffl-automaton review en"), english);
+  assert.deepEqual(command("@ffl-automaton review ja"), { name: "review", language: "ja" });
+  assert.equal(command("@ffl-automaton review please"), null);
   assert.equal(command("> @ffl-automaton review"), null);
   assert.equal(command("write @ffl-automaton review to start"), null);
   assert.equal(command("```\n@ffl-automaton review\n```"), null);
@@ -60,7 +64,7 @@ test("starts the workflow for a writer, with narrow tokens", async () => {
   const calls = fakeGitHub("write");
   assert.equal((await deliver(payload())).status, 200);
   const dispatch = calls.find(({ call }) => call === "POST /repos/Org/automation/dispatches");
-  assert.deepEqual(dispatch?.body, { event_type: "review", client_payload: { repository: "Lib", pr: 3 } });
+  assert.deepEqual(dispatch?.body, { event_type: "review", client_payload: { repository: "Lib", pr: 3, language: "en" } });
   assert.ok(calls.some(({ call }) => call === "POST /repos/Org/Lib/issues/comments/9/reactions"));
   const tokens = calls.filter(({ call }) => call.endsWith("/access_tokens")).map(({ body }) => body);
   assert.deepEqual(tokens, [

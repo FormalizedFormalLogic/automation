@@ -2,7 +2,7 @@
 """Review a pull request with a language model and post the result.
 
   review.py prepare  --repo OWNER/NAME --pr N --work DIR   collect the evidence (reads GitHub)
-  review.py generate --work DIR --out FILE                 ask the model (no GitHub access)
+  review.py generate --work DIR --out FILE [--language ja] ask the model (no GitHub access)
   review.py post     --in FILE [--dry-run]                 post the review (no model)
 
 The three run apart so that the model, which reads text anybody may have written, never shares a
@@ -28,13 +28,34 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 API = "https://api.github.com"
 MARKER = "<!-- ffl-automaton:review -->"
-KINDS = {
-    "definition": "Definition",
-    "needed": "Needed?",
-    "duplicate": "Duplicate",
-    "hypothesis": "Hypothesis",
-    "proof": "Proof",
-    "text": "Text",
+# What is posted around the points, by language.
+WORDS = {
+    "en": {
+        "language": "English",
+        "definition": "Definition",
+        "needed": "Needed?",
+        "duplicate": "Duplicate",
+        "hypothesis": "Hypothesis",
+        "proof": "Proof",
+        "text": "Text",
+        "one": "1 point to consider. It is not a verdict.",
+        "some": "{} points to consider. None is a verdict.",
+        "none": "Nothing to point out.",
+        "footer": "Automated review by `{}` at {}",
+    },
+    "ja": {
+        "language": "Japanese",
+        "definition": "定義",
+        "needed": "必要？",
+        "duplicate": "重複",
+        "hypothesis": "仮定",
+        "proof": "証明",
+        "text": "文書",
+        "one": "検討してほしい点が 1 件あります．可否の判定ではありません．",
+        "some": "検討してほしい点が {} 件あります．可否の判定ではありません．",
+        "none": "指摘はありません．",
+        "footer": "`{}` による自動レビュー（{}）",
+    },
 }
 MODEL_TIMEOUT = 20 * 60
 
@@ -169,7 +190,7 @@ You can read and search these files, and nothing else. `diff.patch`, `pull-reque
 """
 
 
-def review_prompt() -> str:
+def review_prompt(language: str) -> str:
     return f"""\
 Review a pull request to a Lean 4 project, following the directions below.
 
@@ -181,7 +202,7 @@ Review a pull request to a Lean 4 project, following the directions below.
 
 Return the points as `findings`, possibly none. `file` is relative to `head/`, and the lines are \
 those of the file in `head/`, inside a hunk of the diff. Set `replacement` to null unless it is \
-complete.
+complete. Write each `comment` in {WORDS[language]["language"]}.
 """
 
 
@@ -266,10 +287,10 @@ def select(findings: list, verdicts: list, limit: int) -> list:
     return [findings[i] for i in sorted(kept, key=lambda i: (-kept[i], i))[:limit]]
 
 
-def ask(model: dict, work: Path, limit: int) -> list:
+def ask(model: dict, work: Path, limit: int, language: str) -> list:
     adapter = ADAPTERS[model["adapter"]]
     schemas = HERE / "schemas"
-    findings = adapter(review_prompt(), work, schemas / "findings.json", model)["findings"]
+    findings = adapter(review_prompt(language), work, schemas / "findings.json", model)["findings"]
     print(f"{len(findings)} candidates", file=sys.stderr)
     if not findings:
         return []
@@ -279,12 +300,12 @@ def ask(model: dict, work: Path, limit: int) -> list:
     return select(findings, verdicts, limit)
 
 
-def generate(work: Path, out: Path) -> None:
+def generate(work: Path, out: Path, language: str) -> None:
     config = settings()
     for key in config["models"]:
         model = config["model"][key]
         try:
-            findings = ask(model, work, config["max_findings"])
+            findings = ask(model, work, config["max_findings"], language)
         except (RuntimeError, subprocess.TimeoutExpired, KeyError, ValueError, OSError) as error:
             print(f"{key} failed: {type(error).__name__}: {str(error)[:2000]}", file=sys.stderr)
             continue
@@ -292,7 +313,7 @@ def generate(work: Path, out: Path) -> None:
     else:
         sys.exit("every model failed")
     result = json.loads((work / "meta.json").read_text())
-    result |= {"model": model.get("name", key), "findings": findings}
+    result |= {"model": model.get("name", key), "language": language, "findings": findings}
     result["diff_lines"] = {p: sorted(l) for p, l in diff_lines((work / "diff.patch").read_text(errors="replace")).items()}
     text = json.dumps(result, ensure_ascii=False)
     for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_API_KEY"):
@@ -333,16 +354,16 @@ def tame(text: str) -> str:
     return "".join(parts)
 
 
-def comment_text(finding: dict) -> str:
-    return f"**{KINDS[finding['kind']]}** {tame(finding['comment'].strip())}"
+def comment_text(finding: dict, words: dict) -> str:
+    return f"**{words[finding['kind']]}** {tame(finding['comment'].strip())}"
 
 
 def build_review(result: dict) -> dict:
-    comments, loose = [], []
+    comments, loose, words = [], [], WORDS[result["language"]]
     for finding in result["findings"]:
         shown = set(result["diff_lines"].get(finding["file"], []))
         first, last = finding["start_line"], finding["line"]
-        body = comment_text(finding)
+        body = comment_text(finding, words)
         if last not in shown:
             loose.append(f"- `{finding['file'].replace('`', '')}:{last}`: {body}")
             continue
@@ -355,13 +376,10 @@ def build_review(result: dict) -> dict:
             body += f"\n\n```suggestion\n{replacement.rstrip(chr(10))}\n```"
         comments.append(comment | {"body": body})
     count = len(result["findings"])
-    if count:
-        lines = [f"{count} point{'s' * (count > 1)} to consider. None is a verdict."]
-    else:
-        lines = ["Nothing to point out."]
+    lines = [words["none" if count == 0 else "one" if count == 1 else "some"].format(count)]
     if loose:
         lines.append("\n".join(loose))
-    lines.append(f"<sub>Automated review by `{result['model']}` at {result['head'][:7]}</sub>\n{MARKER}")
+    lines.append(f"<sub>{words['footer'].format(result['model'], result['head'][:7])}</sub>\n{MARKER}")
     return {"commit_id": result["head"], "event": "COMMENT", "body": "\n\n".join(lines), "comments": comments}
 
 
@@ -383,6 +401,7 @@ def main() -> None:
     sub = commands.add_parser("generate")
     sub.add_argument("--work", type=Path, required=True)
     sub.add_argument("--out", type=Path, required=True)
+    sub.add_argument("--language", choices=WORDS, default="en")
     sub = commands.add_parser("post")
     sub.add_argument("--in", dest="source", type=Path, required=True)
     sub.add_argument("--dry-run", action="store_true")
@@ -393,7 +412,7 @@ def main() -> None:
         except TooLarge:
             sys.exit("the diff is too large to review; split the pull request")
     elif args.command == "generate":
-        generate(args.work.resolve(), args.out)
+        generate(args.work.resolve(), args.out, args.language)
     else:
         post(json.loads(args.source.read_text()), args.dry_run)
 

@@ -57,7 +57,9 @@ function createApp(env: Env) {
     if (!installation || repository.owner.login !== env.OWNER) return;
     if (!env.REPOSITORIES.includes(repository.name)) return;
     if (!issue.pull_request || issue.state !== "open") return;
-    if (!comment.user || comment.user.type === "Bot" || command(comment.body) !== "review") return;
+    if (!comment.user || comment.user.type === "Bot") return;
+    const asked = command(comment.body);
+    if (!asked) return;
 
     const target = { owner: env.OWNER, repo: repository.name };
     const github = await client(installation.id, target.repo, { pull_requests: "write" });
@@ -71,8 +73,8 @@ function createApp(env: Env) {
     await dispatcher.rest.repos.createDispatchEvent({
       owner: env.OWNER,
       repo: env.AUTOMATION,
-      event_type: "review",
-      client_payload: { repository: target.repo, pr: issue.number },
+      event_type: asked.name,
+      client_payload: { repository: target.repo, pr: issue.number, language: asked.language },
     });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
@@ -80,8 +82,10 @@ function createApp(env: Env) {
   return app;
 }
 
-// The command stands alone on its line, so that quoting or explaining it does nothing.
-export function command(text: string): string | null {
+// `@ffl-automaton review`, or `@ffl-automaton review ja` for a review in Japanese. The command stands
+// alone on its line, so that quoting or explaining it does nothing.
+export function command(text: string): { name: string; language: string } | null {
   const prose = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "");
-  return prose.match(/^[ \t]*@ffl-automaton[ \t]+(\w+)[ \t]*\r?$/m)?.[1] ?? null;
+  const match = prose.match(/^[ \t]*@ffl-automaton[ \t]+(review)(?:[ \t]+(en|ja))?[ \t]*\r?$/m);
+  return match?.[1] ? { name: match[1], language: match[2] ?? "en" } : null;
 }

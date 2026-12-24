@@ -33,7 +33,7 @@ def finding(**changes):
 
 
 def result(*findings):
-    return {"repo": "o/r", "pr": 1, "head": "0123456789", "model": "m", "findings": list(findings),
+    return {"repo": "o/r", "pr": 1, "head": "0123456789", "model": "m", "language": "en", "findings": list(findings),
             "diff_lines": {p: sorted(l) for p, l in review.diff_lines(DIFF).items()}}
 
 
@@ -46,6 +46,13 @@ class Review(unittest.TestCase):
     def test_never_a_verdict(self):
         self.assertEqual(review.build_review(result())["event"], "COMMENT")
         self.assertIn("Nothing to point out", review.build_review(result())["body"])
+
+    def test_languages(self):
+        built = review.build_review(result(finding()) | {"language": "ja"})
+        self.assertIn("1 件", built["body"])
+        self.assertTrue(built["comments"][0]["body"].startswith("**必要？**"))
+        self.assertEqual(review.WORDS["en"].keys(), review.WORDS["ja"].keys())
+        self.assertIn("in Japanese.", review.review_prompt("ja"))
 
     def test_outside_the_diff_goes_to_the_body(self):
         built = review.build_review(result(finding(line=7), finding(file="B.lean")))

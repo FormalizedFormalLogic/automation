@@ -14,6 +14,11 @@ on:
       pr:
         description: Number of the pull request
         required: true
+      language:
+        description: Language of the review
+        type: choice
+        options: [en, ja]
+        default: en
 
 permissions:
   contents: read
@@ -21,6 +26,7 @@ permissions:
 env:
   REPOSITORY: ${{ github.event.client_payload.repository || inputs.repository }}
   PR: ${{ github.event.client_payload.pr || inputs.pr }}
+  LANGUAGE: ${{ github.event.client_payload.language || inputs.language }}
 
 concurrency:
   group: review-${{ github.event.client_payload.repository || inputs.repository }}-${{ github.event.client_payload.pr || inputs.pr }}
@@ -46,7 +52,9 @@ jobs:
       - name: Ask the model
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: python3 reviewbot/review.py generate --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/review.json"
+        run: |
+          python3 reviewbot/review.py generate \
+            --work "$RUNNER_TEMP/work" --language "$LANGUAGE" --out "$RUNNER_TEMP/review.json"
       - uses: actions/upload-artifact@v7
         with:
           name: review
