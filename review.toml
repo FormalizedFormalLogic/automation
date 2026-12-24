@@ -1,0 +1,21 @@
+# Settings of the automated review. Nothing outside this file and the adapters in
+# scripts/review.py depends on which model is behind it.
+
+# Tried in this order; the next one is used when the previous one fails.
+models = ["claude"]
+
+# At most this many points are posted.
+max_findings = 5
+
+# A larger diff is not reviewed.
+max_diff_bytes = 600000
+
+# Searched for duplicates, besides the dependencies of the project.
+siblings = ["Foundation", "AlphaCentauri", "BetaHydri", "Concatenation", "TertiaStruthionum"]
+
+[model.claude]
+adapter = "claude"
+name = "claude-opus-5-6"
+
+[model.codex]
+adapter = "codex"

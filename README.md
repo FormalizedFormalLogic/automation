@@ -7,6 +7,7 @@ Agents start from [`AGENTS.md`](AGENTS.md), which says what to read for which ta
 - [`directions/contributing.md`](directions/contributing.md): issues, pull requests, review
 - [`directions/style.md`](directions/style.md): how code is written
 - [`directions/refactor.md`](directions/refactor.md): how existing code is improved
+- [`directions/review.md`](directions/review.md): what the automated review reports
 
 Rules specific to one field extend `style.md`:
 
@@ -60,6 +61,10 @@ jobs:
     secrets:
       BOT_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
 ```
+
+## Review
+
+Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. The [worker](worker/README.md) receives the comment and starts [`review.yml`](.github/workflows/review.yml); [`review.toml`](review.toml) says which model is used.
 
 ## License
 

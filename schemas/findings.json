@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "file", "start_line", "line", "comment", "evidence", "replacement"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["definition", "needed", "duplicate", "hypothesis", "proof", "text"]
+          },
+          "file": { "type": "string", "description": "path relative to head/" },
+          "start_line": { "type": "integer", "description": "first line, in the new version of the file" },
+          "line": { "type": "integer", "description": "last line; equal to start_line for a single line" },
+          "comment": { "type": "string", "description": "the text to post" },
+          "evidence": { "type": "string", "description": "files and declarations read; not posted" },
+          "replacement": {
+            "type": ["string", "null"],
+            "description": "complete new text of start_line to line, or null"
+          }
+        }
+      }
+    }
+  }
+}

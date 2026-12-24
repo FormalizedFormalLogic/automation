@@ -16,7 +16,7 @@ Read the whole file before starting, not only the section that looks relevant: t
 | write or change any Lean code | [style.md](directions/style.md), and the file of the field below |
 | refactor, simplify, rename or move existing code | also [refactor.md](directions/refactor.md) |
 | claim an issue, commit, open a pull request, or answer a review | [contributing.md](directions/contributing.md) |
-| review a change | all three, and the file of the field. In contributing.md, "Reviewing your own diff" is the checklist |
+| review a change | all three, and the file of the field. In contributing.md, "Reviewing your own diff" is the checklist; [review.md](directions/review.md) says what is worth reporting and how |
 
 | if the code is about | read as well |
 | --- | --- |

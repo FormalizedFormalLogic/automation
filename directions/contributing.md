@@ -169,7 +169,7 @@ Do the docstrings say what the statements say? Are the important results cited? 
 
 ## Review
 
-Reviews carry a verdict and findings anchored to lines, from AI agents and from humans.
+Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review, which anyone with write access starts by commenting `@ffl-automaton review` on a line of its own: it only raises points, as described in [review.md](./review.md). Its points are answered like any other finding.
 
 ### Answering a review
 

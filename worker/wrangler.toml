@@ -1,0 +1,19 @@
+name = "ffl-automaton"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "automaton.formalizedformallogic.org"
+custom_domain = true
+
+[observability]
+enabled = true
+
+[vars]
+OWNER = "FormalizedFormalLogic"
+AUTOMATION = "automation"
+APP_ID = "4889477"
+# The projects where the commands work.
+REPOSITORIES = ["AlphaCentauri"]

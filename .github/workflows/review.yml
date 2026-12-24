@@ -1,0 +1,92 @@
+# Started by the worker behind `@ffl-automaton review`, or by hand. The model runs in a job that
+# holds no token able to write, and the job that posts never runs the model.
+name: Review
+run-name: Review ${{ github.event.client_payload.repository || inputs.repository }}#${{ github.event.client_payload.pr || inputs.pr }}
+
+on:
+  repository_dispatch:
+    types: [review]
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Name of the repository, without the owner
+        required: true
+      pr:
+        description: Number of the pull request
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  REPOSITORY: ${{ github.event.client_payload.repository || inputs.repository }}
+  PR: ${{ github.event.client_payload.pr || inputs.pr }}
+
+concurrency:
+  group: review-${{ github.event.client_payload.repository || inputs.repository }}-${{ github.event.client_payload.pr || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    name: Read the pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the model's command line
+        run: npm install --global @anthropic-ai/claude-code@2.1.357
+      - name: Collect the evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/review.py prepare \
+            --repo "$GITHUB_REPOSITORY_OWNER/$REPOSITORY" --pr "$PR" --work "$RUNNER_TEMP/work"
+      - name: Ask the model
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: python3 scripts/review.py generate --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/review.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: review
+          path: ${{ runner.temp }}/review.json
+          retention-days: 7
+
+  post:
+    name: Post the review
+    needs: generate
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Mint the app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.REPOSITORY }}
+          permission-pull-requests: write
+      - uses: actions/download-artifact@v8
+        if: needs.generate.result == 'success'
+        with:
+          name: review
+          path: review
+      - name: Post
+        if: needs.generate.result == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: python3 scripts/review.py post --in review/review.json
+      - name: Say that it failed
+        if: needs.generate.result != 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY_OWNER/$REPOSITORY/issues/$PR/comments" \
+            -f body="The review did not finish: see [the log]($RUN)."
