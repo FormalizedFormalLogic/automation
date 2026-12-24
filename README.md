@@ -36,6 +36,31 @@ jobs:
     uses: FormalizedFormalLogic/automation/.github/workflows/pr-title.yml@main
 ```
 
+- [`update-deps.yml`](.github/workflows/update-deps.yml) moves the dependency pins of a project, on one branch behind one pull request labelled `update-deps`, and queues the merge of a bump that touches nothing else. A requirement in `lakefile.toml` that follows `master` or `main` is updated, and one pinned to a release tag moves with the toolchain. Pushes made without the organization's GitHub App (`BOT_APP_ID`, `BOT_APP_PRIVATE_KEY`) start no checks.
+
+```yaml
+name: Update dependencies
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: update-deps-branch
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    uses: FormalizedFormalLogic/automation/.github/workflows/update-deps.yml@main
+    secrets:
+      BOT_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+```
+
 ## License
 
 [Apache-2.0](LICENSE)

@@ -1,0 +1,190 @@
+# Called by the projects on a schedule, and free of anything particular to one of them: what to move
+# is read from the caller's `lakefile.toml`. The caller grants `contents` and `pull-requests` write
+# access. `github`, `vars` and the first checkout are the caller's.
+name: Update dependencies
+
+on:
+  workflow_call:
+    secrets:
+      BOT_APP_PRIVATE_KEY:
+        required: false
+
+env:
+  BRANCH: update-deps
+  LABEL: update-deps
+  TITLE: 'chore: Update dependencies'
+
+jobs:
+  update:
+    name: Bump the pins
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint the app token
+        id: app-token
+        if: vars.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Find the open pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          set -euo pipefail
+          number=$(gh pr list --state open --head "$BRANCH" --limit 1 --json number --jq '.[0].number // ""')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "found the pull request: ${number:-none}"
+
+      - name: Prepare the branch
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PR_NUMBER" ]; then
+            git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            git switch --force-create "$BRANCH" "origin/$BRANCH"
+          else
+            git switch --force-create "$BRANCH" origin/main
+          fi
+
+      # A requirement following `master` or `main` is updated; one pinned to a release tag names a
+      # toolchain and moves with ours. The first followed one is where the toolchain comes from.
+      - name: Read the dependencies
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_ENV"
+          import re, tomllib
+
+          with open("lakefile.toml", "rb") as file:
+              requires = tomllib.load(file).get("require", [])
+          followed = [r["name"] for r in requires if r.get("rev") in ("master", "main")]
+          pinned = [r["name"] for r in requires if re.fullmatch(r"v\d+\.\d+\.\d+(-rc\d+)?", r.get("rev", ""))]
+          print("FOLLOWED=" + " ".join(followed))
+          print("TOOLCHAIN_PINNED=" + " ".join(pinned))
+          PYTHON
+
+      - name: Take the upstream toolchain
+        run: |
+          set -euo pipefail
+          url=$(jq -r --arg p "${FOLLOWED%% *}" '.packages[] | select(.name == $p) | .url' lake-manifest.json)
+          first=${url#https://github.com/}
+          curl -fsSL "https://raw.githubusercontent.com/$first/master/lean-toolchain" -o lean-toolchain
+          echo "the toolchain is $(cat lean-toolchain), taken from $first"
+
+      - name: Move the pins tied to the toolchain
+        # A package reading Lean's internals only compiles at the tag naming our toolchain; without
+        # such a tag its pin stays where it is.
+        run: |
+          set -euo pipefail
+          tag=$(cut -d: -f2 lean-toolchain)
+          for package in $TOOLCHAIN_PINNED; do
+            url=$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .url' lake-manifest.json)
+            found=$(git ls-remote --tags "$url" "refs/tags/$tag")
+            if [ -z "$found" ]; then
+              echo "$package: $url has no tag $tag; leaving its pin alone"
+              continue
+            fi
+            sed -i "/^name = \"$package\"\$/,/^rev = /s|^rev = .*|rev = \"$tag\"|" lakefile.toml
+          done
+
+      - name: Install elan
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Update the manifest
+        id: rev
+        run: |
+          set -euo pipefail
+          pin() { jq -r --arg p "$2" '.packages[] | select(.name == $p) | .rev' "$1"; }
+          before="$RUNNER_TEMP/manifest-before.json"
+          cp lake-manifest.json "$before"
+          # shellcheck disable=SC2086 # lists of package names, deliberately split
+          lake update $FOLLOWED $TOOLCHAIN_PINNED
+          rows=''
+          for package in $FOLLOWED $TOOLCHAIN_PINNED; do
+            old=$(pin "$before" "$package")
+            new=$(pin lake-manifest.json "$package")
+            [ "$old" != "$new" ] || continue
+            url=$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .url' lake-manifest.json)
+            rows="${rows:+$rows$'\n'}| \`$package\` | \`${old:0:7}\` | [\`${new:0:7}\`](${url%.git}/compare/$old...$new) |"
+            echo "$package: $old -> $new"
+          done
+          {
+            echo 'body<<BODY'
+            printf '%s\n' '| package | from | to |' '| --- | --- | --- |' "$rows"
+            echo BODY
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push
+        id: push
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          author=${APP_SLUG:+${APP_SLUG}[bot]}
+          author=${author:-github-actions[bot]}
+          git config user.name "$author"
+          git config user.email "$(gh api "/users/${author//\[bot\]/%5Bbot%5D}" --jq .id)+$author@users.noreply.github.com"
+          if git diff --quiet -- lakefile.toml lake-manifest.json lean-toolchain; then
+            echo "the pins did not move; nothing to push"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "$TITLE" -- lakefile.toml lake-manifest.json lean-toolchain
+          if [ -n "$PR_NUMBER" ]; then
+            git push origin "HEAD:refs/heads/$BRANCH"
+          else
+            git push --force-with-lease origin "HEAD:$BRANCH"
+          fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open or refresh the pull request
+        id: open
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          BODY: ${{ steps.rev.outputs.body }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr edit "$PR_NUMBER" --title "$TITLE" --body "$BODY"
+          else
+            url=$(gh pr create --base main --head "$BRANCH" --label "$LABEL" --title "$TITLE" --body "$BODY")
+            PR_NUMBER=${url##*/}
+          fi
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Queue the merge of a pins-only bump
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NUMBER: ${{ steps.open.outputs.number }}
+        run: |
+          set -euo pipefail
+          extra=$(git diff --name-only origin/main...HEAD |
+            grep -vxE 'lake-manifest\.json|lakefile\.toml|lean-toolchain' || true)
+          if [ -n "$extra" ]; then
+            echo "the branch also changes:"
+            echo "$extra"
+            echo "the merge of #$NUMBER stays a human's"
+            exit 0
+          fi
+          # Without required checks `--auto` merges at once, before the build has said anything.
+          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
+            --jq '[.[] | select(.type == "required_status_checks")] | length')
+          if [ "$required" = 0 ]; then
+            echo "::warning::main has no required status checks; the merge of #$NUMBER stays a human's"
+            exit 0
+          fi
+          gh pr merge "$NUMBER" --squash --auto
+          echo "queued the merge of #$NUMBER; GitHub performs it once the checks are green"
