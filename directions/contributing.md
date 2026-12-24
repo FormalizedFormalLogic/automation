@@ -53,7 +53,6 @@ Any other issue is a theorem and takes two:
 - **One topic per pull request.** A prerequisite refactor is its own pull request and lands first. New work bundled with a cleanup of what surrounds it is two topics. A definition with the lemmas that characterize it is one.
 - **Keep it to what one person can review**: about 5,000 changed lines at the very most, and normally far fewer. AI assistance with the review does not raise the limit. Split a larger development by topic, so that each part is useful when it lands alone.
 - **Size has to be paid for by use.** Someone maintains every line that lands. If the bulk of a development serves no result that anybody will use, submit the part that does, on its own. A large addition says in its body what it is for.
-- **Do not stack on an unmerged pull request.** The squash merge rewrites its history, and the stacked branch conflicts from then on. Wait for the prerequisite to land.
 - **Never push to `main`.** Never force-push over commits that are not yours. On a branch you did not create, use `--force-with-lease` against the tip you observed.
 
 ## Pull request titles
@@ -78,13 +77,13 @@ Pull requests are squash-merged, so the title becomes the commit on `main`. Issu
 - **The subject is a short noun phrase** naming one representative result, the one somebody would search the history for. No verb phrase ("formalize the …"), no subtitle, no full theorem name, no final period, at most 100 characters.
 - **The title says what landed, not what was done.** "various cleanups" and "address review" tell a later reader nothing.
 - **The title claims no more than the diff.** If only the statement landed, or only a special case, it does not announce the theorem.
-- Lean identifiers and notation go in backticks, mathematics in TeX. No bare Greek letters, Unicode subscripts, or ASCII stand-ins such as `x_1`.
+- **Lean identifiers and notation go in backticks**, including the notation of a logic or a theory. **No TeX in a title**: most places that show it, the history of `main` among them, do not render it. No bare Greek letters, Unicode subscripts, or ASCII stand-ins such as `x_1` outside backticks either.
 
 | avoid | prefer |
 | --- | --- |
 | `feat(Order): formalize Zorn's lemma` | `add: Zorn's lemma` |
 | `refactor: various cleanups and renames` | `` refactor: `Foo` as a structure `` |
-| `add: finiteness of S₁.` | `add: finiteness of $S_1$` |
+| `add: finiteness of $S_1$.` | `` add: finiteness of `S₁` `` |
 
 `just check-pr-title "<title>"` checks this locally, and CI on every pull request.
 
@@ -100,7 +99,7 @@ Leave out the list of declarations, build output, checklists of passed checks, a
 
 ### Text on GitHub
 
-In issues, pull requests and comments, write mathematics in TeX and Lean in backticks, and **one paragraph per line**: GitHub renders `$…$` only when both ends are on the same line, so wrapping breaks formulas. (Docstrings are the opposite: Lean notation, wrapped at 100 characters.)
+In the text of issues, pull requests and comments, write mathematics in TeX and Lean in backticks, and **one paragraph per line**: GitHub renders `$…$` only when both ends are on the same line, so wrapping breaks formulas. (Docstrings are the opposite: Lean notation, wrapped at 100 characters.)
 
 ## Disclosing AI involvement
 

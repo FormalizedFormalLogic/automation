@@ -61,6 +61,8 @@ The directions in https://github.com/FormalizedFormalLogic/automation are bindin
 If they are not available as a local checkout, clone the repository outside this project. If you cannot reach it, say so instead of guessing what it says.
 ```
 
+**Refer to the repository as a whole**, never to a file or a section inside it, wherever a project mentions it: in documents, scripts, error messages and comments. Where things are in here changes often. The one fixed place is this `AGENTS.md`, which leads to the rest.
+
 ## Editing this repository
 
 - **Change the directions only when a human asks for it**, and only as far as asked. A rule you would like to have is a proposal, not an edit.

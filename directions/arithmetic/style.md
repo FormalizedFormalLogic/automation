@@ -6,13 +6,14 @@ What [style.md](../style.md) and [firstorder/style.md](../firstorder/style.md) d
 
 ### Writing a class
 
-The same class is written in three ways, depending on where it stands:
+The same class is written differently depending on where it stands:
 
 | place | form | not |
 | --- | --- | --- |
-| the name of a declaration | `Sigma1`, `Pi1`, `Delta0` | `sigmaOne`, `pi_two`, `deltaZero`, `delta₀` |
-| code and docstrings | `𝚺ᴬ₁`, `𝚷ᴬ₂` | `𝚷ᴬ_[2]` where the short notation exists |
-| issues and pull requests | `$\Sigma_1$` | `Σ₁`, `Sigma_1` |
+| the name of a declaration | `sigma1`, `pi2`, `delta0`, as in `provable_of_peano_pi2` | `sigmaOne`, `pi_two`, `deltaZero`, `Π₂` |
+| the same, where the name is in UpperCamelCase | `Sigma1`, `Pi2`, `Delta0` | `SigmaOne` |
+| code, docstrings and titles | `𝚺ᴬ₁`, `𝚷ᴬ₂` | `𝚷ᴬ_[2]` where the short notation exists |
+| the text of issues and pull requests | `$\Sigma_1$` | `Σ₁`, `Sigma_1` |
 
 ### Which hierarchy
 
