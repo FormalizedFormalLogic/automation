@@ -1,6 +1,6 @@
 # Guide for coding agents
 
-This repository holds the directions shared by the FormalizedFormalLogic projects: how Lean code is written, how existing code is improved, and how work lands. It contains no Lean code.
+This repository holds what the FormalizedFormalLogic projects share for working with agents. The directions say how Lean code is written, how existing code is improved, and how work lands. The automation of reviews and dependency updates is to be kept here as well. There is no Lean code.
 
 You are here for one of two reasons:
 
@@ -56,7 +56,7 @@ Put this in the project's `AGENTS.md`, and below it only what is particular to t
 ```markdown
 ## Directions
 
-The directions in https://github.com/FormalizedFormalLogic/autoreview are binding here. Before writing Lean code, refactoring, or opening a pull request, read its `AGENTS.md`, which says which files your task needs, and then those files in full. Where they disagree with this file, this file wins.
+The directions in https://github.com/FormalizedFormalLogic/automation are binding here. Before writing Lean code, refactoring, or opening a pull request, read its `AGENTS.md`, which says which files your task needs, and then those files in full. Where they disagree with this file, this file wins.
 
 If they are not available as a local checkout, clone the repository outside this project. If you cannot reach it, say so instead of guessing what it says.
 ```

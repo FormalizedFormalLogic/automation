@@ -1,6 +1,6 @@
-# autoreview
+# automation
 
-Directions for AI agents working on the FormalizedFormalLogic projects.
+What the FormalizedFormalLogic projects share for working with AI agents: the directions the agents follow, and, as it is set up, the automation of reviews and dependency updates.
 
 Agents start from [`AGENTS.md`](AGENTS.md), which says what to read for which task.
 
