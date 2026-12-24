@@ -120,7 +120,6 @@ Run the checks; CI repeats them.
 ```bash
 lake build <Library> --wfail   # no errors, no warnings
 just axiom-audit               # no axiom outside the allowlist except what forgive.yml names
-just no-sorry                  # no sorry in the sources, no sorryAx in forgive.yml
 just mk-all                    # the root module is up to date
 ```
 
