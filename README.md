@@ -43,7 +43,7 @@ name: Update dependencies
 
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 concurrency:
