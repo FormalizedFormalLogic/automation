@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { afterEach, test } from "node:test";
-import worker, { appToken, command } from "../src/index.js";
+import worker, { appToken, command } from "../src/index.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const pem = (type) => privateKey.export({ type, format: "pem" });
+const pem = (type: "pkcs1" | "pkcs8") => privateKey.export({ type, format: "pem" });
 const env = {
   OWNER: "Org", AUTOMATION: "automation", REPOSITORIES: ["Lib"],
   APP_ID: "1", APP_PRIVATE_KEY: pem("pkcs1"), WEBHOOK_SECRET: "secret",
@@ -21,9 +21,9 @@ const payload = (changes = {}) => ({
   ...changes,
 });
 
-function fakeGitHub(permission) {
-  const calls = [];
-  globalThis.fetch = async (url, { method, body }) => {
+function fakeGitHub(permission: string) {
+  const calls: { call: string; body: any }[] = [];
+  globalThis.fetch = async (url: any, { method, body }: any) => {
     const path = url.replace("https://api.github.com", "");
     calls.push({ call: `${method} ${path}`, body: body && JSON.parse(body) });
     if (path.endsWith("/access_tokens")) return Response.json({ token: "t" });
@@ -34,7 +34,7 @@ function fakeGitHub(permission) {
   return calls;
 }
 
-function deliver(data, { secret = "secret", event = "issue_comment" } = {}) {
+function deliver(data: object, { secret = "secret", event = "issue_comment" } = {}) {
   const body = JSON.stringify(data);
   const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
   const headers = { "X-GitHub-Event": event, "X-Hub-Signature-256": signature };
@@ -83,7 +83,7 @@ test("ignores everything else", async () => {
 });
 
 test("signs with either form of the key", async () => {
-  for (const type of ["pkcs1", "pkcs8"]) {
+  for (const type of ["pkcs1", "pkcs8"] as const) {
     const [header, claims, signature] = (await appToken("1", pem(type), 1000)).split(".");
     const check = createVerify("RSA-SHA256").update(`${header}.${claims}`);
     assert.ok(check.verify(publicKey, signature, "base64url"));
