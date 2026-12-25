@@ -71,12 +71,14 @@ A claim that Lean can decide is not made on trust. **Propose the change itself, 
 | --- | --- |
 | a declaration is not needed | the change that removes it and adapts its uses |
 | it exists already | the change that replaces it, or its statement derived from the existing declaration |
-| a hypothesis is not used | the change of the statement, with its proof and its uses |
+| a hypothesis is not used | the statement without it, proved |
 | a proof can be shorter | the new proof |
 | a definition is wrong at some case | a proof of what the definition gives there |
 
+- **Keep a change small and local**: one declaration and the few places that use it. A review points things out; it does not carry out a refactoring. If the point needs more than that, describe it and leave the change to the author.
+- **Leave the statements of main results and definitions as they are.** If one should change, say how and why.
 - **A demonstration proves what the comment says**, and nothing weaker. That something compiles is not evidence for a different claim.
-- **Whether a definition means what it should, or a lemma is worth keeping, is not for Lean to decide.** Such a point is a question. It rests on evidence that can be looked up, and does not claim that an alternative would work.
+- **Whether a definition means what it should, or a lemma is worth keeping, is not for Lean to decide.** Neither is a change too large to propose. Such a point is a question. It rests on evidence that can be looked up, and does not claim that an alternative would work.
 - **Do not turn a claim into a question because it could not be shown.** If the check fails, first suspect the claim.
 - If Lean is not available for a review, every point is a question.
 
@@ -95,4 +97,4 @@ An empty review is a good result. Do not fill it up.
 | "The definition may not handle edge cases." | "For the empty set `IsBoundedBy s n` holds with every `n`, so `bound_unique` cannot be true as stated. Was `s.Nonempty` intended?" |
 | "Mathlib probably has this." | "This is `Nat.le_antisymm` with the arguments swapped." |
 
-- **Do not repeat the change in the text.** It is shown below the comment, with the statements it alters. Say why it is better.
+- **Do not repeat the change in the text.** It is shown below the comment. Say why it is better.

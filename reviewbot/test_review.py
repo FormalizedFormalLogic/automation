@@ -32,7 +32,6 @@ diff --git a/Gone.lean b/Gone.lean
 
 
 HEAD = {"A.lean": "one\ntwo\n+ b/not-a-header\nthree\n"}
-CHANGES = {"removed": [], "added": [], "changed": []}
 
 
 def finding(**changes):
@@ -42,7 +41,7 @@ def finding(**changes):
 
 def checked(*edits, **changes):
     edits = [{"file": "A.lean", "old": old, "new": new} for old, new in edits]
-    return finding(edits=edits, checked=True, changes=CHANGES, **changes)
+    return finding(edits=edits, checked=True, **changes)
 
 
 class Text(unittest.TestCase):
@@ -76,7 +75,6 @@ class Text(unittest.TestCase):
         comment = self.write_up(checked(("wo\n+ b", "WO\n+ c")))["comments"][0]
         self.assertEqual((comment["start_line"], comment["line"]), (2, 3))
         self.assertIn("```suggestion\ntWO\n+ c/not-a-header\n```", comment["body"])
-        self.assertIn("No statement or definition changes", comment["body"])
 
     def test_edit_ending_in_a_line_break_stays_on_its_lines(self):
         comment = self.write_up(checked(("two\n", "2\n")))["comments"][0]
@@ -87,11 +85,6 @@ class Text(unittest.TestCase):
         body = self.write_up(checked(("one", "1"), ("two", "2")))["comments"][0]["body"]
         self.assertNotIn("suggestion", body)
         self.assertIn("-one\n-two\n+1\n+2", body)
-
-    def test_changed_statements_are_shown(self):
-        old, new = ({"name": "f", "kind": "theorem", "signature": s} for s in ("f : A\n  B", "f : C"))
-        text = review.describe(CHANGES | {"changed": [(old, new)]}, review.WORDS["en"])
-        self.assertIn("- theorem f : A\n-   B\n+ theorem f : C", text)
 
     def test_fence_is_longer_than_its_content(self):
         self.assertTrue(review.fenced("a ```` b", "lean").startswith("`````lean"))
@@ -114,24 +107,25 @@ class Points(unittest.TestCase):
             (head / "lakefile.lean").write_text("a")
 
             def apply(*edits):
-                return review.apply([dict(zip(("file", "old", "new"), e)) for e in edits], head, "Lib")
+                return review.apply([dict(zip(("file", "old", "new"), e)) for e in edits], head, "Lib", 6)
 
             self.assertEqual(apply(("Lib/A.lean", "a", "x"), ("Lib/A.lean", "x b b", "y")), {"Lib/A.lean": "y"})
             for bad in [("Lib/A.lean", "b", "x"), ("Lib/A.lean", "", "x"), ("Lib/A.lean", "a", "a"),
-                        ("lakefile.lean", "a", "x"), ("Lib/../lakefile.lean", "a", "x"), ("Lib/B.lean", "a", "x")]:
+                        ("lakefile.lean", "a", "x"), ("Lib/../lakefile.lean", "a", "x"), ("Lib/B.lean", "a", "x"),
+                        ("Lib/A.lean", "a", "1\n2\n3\n4\n5\n6")]:
                 with self.assertRaises(LeanError):
                     apply(bad)
 
     def test_settle(self):
         class Fake(review.Reviewer):
             def __init__(self, outcomes, answers):
-                self.config, self.deadline, self.checks = {"points": {"repairs": 2}}, float("inf"), 0
+                self.config, self.deadline, self.checks = {"points": {"repairs": 2, "changed_lines": 20}}, float("inf"), 0
                 self.language, self.workspace, self.project = "en", Path("/nowhere"), self
                 self.library, self.outcomes, self.answers = "Lib", outcomes, answers
 
             def check(self, *_):
                 if self.outcomes.pop(0):
-                    return CHANGES
+                    return
                 raise LeanError("no")
 
             def ask(self, *_):
@@ -150,17 +144,6 @@ class Points(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
-    def test_compare(self):
-        def declaration(name, **changes):
-            return {name: {"name": name, "kind": "theorem", "type": "1", "body": "0"} | changes}
-
-        before = declaration("a") | declaration("b") | declaration("c")
-        after = declaration("a") | declaration("b", type="2") | declaration("d")
-        changes = lean.compare(before, after)
-        self.assertEqual([d["name"] for d in changes["removed"]], ["c"])
-        self.assertEqual([d["name"] for d in changes["added"]], ["d"])
-        self.assertEqual([new["name"] for _, new in changes["changed"]], ["b"])
-
     def test_forbidden(self):
         for text in ("by sorry", "axiom x : False", "run_cmd x", "#eval 1", "set_option a b", "macro_rules"):
             self.assertTrue(lean.FORBIDDEN.search(text), text)

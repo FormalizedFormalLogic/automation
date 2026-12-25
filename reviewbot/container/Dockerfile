@@ -30,7 +30,6 @@ RUN ln -s elan /usr/bin/lake \
   && ln -s elan /usr/bin/lean \
   && ln -s /usr/share/zoneinfo/UTC /etc/localtime
 COPY --from=python /opt/lean-lsp-mcp /opt/lean-lsp-mcp
-COPY Declarations.lean /opt/
 COPY lean-tools ask-lean-tools /usr/local/bin/
 ENV ELAN_HOME=/elan \
   PATH=/opt/lean-lsp-mcp/bin:/usr/local/bin:/usr/bin:/bin

@@ -16,6 +16,8 @@ siblings = ["Foundation", "AlphaCentauri", "BetaHydri", "Concatenation", "Tertia
 # At most this many are posted, and at most this many of them without a check by Lean.
 total = 5
 unchecked = 2
+# A proposed change may add and remove this many lines in all. Anything larger is only described.
+changed_lines = 20
 # How often the model may correct a proposal that Lean rejected.
 repairs = 2
 

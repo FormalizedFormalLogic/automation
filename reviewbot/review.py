@@ -38,8 +38,6 @@ WORDS = {
         "unavailable": "Lean could not be used, so nothing here is checked: {}",
         "checked": "Checked by Lean: the project builds with this change.",
         "demonstrated": "Checked by Lean:",
-        "changes": "It changes these declarations:",
-        "same": "No statement or definition changes.",
         "patch": "The change",
     },
     "ja": {
@@ -57,8 +55,6 @@ WORDS = {
         "unavailable": "Lean を使えなかったため，どの指摘も検証されていません：{}",
         "checked": "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
         "demonstrated": "Lean で確認済み：",
-        "changes": "次の宣言が変わります：",
-        "same": "言明と定義は変わりません．",
         "patch": "変更内容",
     },
 }
@@ -179,11 +175,12 @@ existing proof, `lean_goal` and `lean_hover_info` to look around. They cannot ch
 
 WITHOUT_LEAN = "Lean is not available for this review. Leave `edits` empty and `demonstration` null.\n"
 
-ANSWER = """\
+ANSWER = f"""\
 - `file` is relative to `head/`, and the lines are those of the file in `head/`, inside a hunk of the \
 diff.
-- `edits` is the change you propose, as replacements of text that occurs exactly once in a `.lean` file \
-of the library. Include everything the change needs, such as the uses of what it renames or removes. \
+- `edits` is a small change you propose, as replacements of text that occurs exactly once in a `.lean` file \
+of the library. Include the uses it affects. It may add and remove {settings()["points"]["changed_lines"]} lines in all; leave a larger one out \
+and describe it. \
 After your answer it is applied to a fresh copy and the whole project is built, without warnings, \
 `sorry` or new axioms.
 - `demonstration` is Lean code that proves the claim when there is no change to propose, such as a \
@@ -275,7 +272,7 @@ def select(findings: list, verdicts: list) -> list:
     return [findings[i] for i in sorted(kept, key=lambda i: (-kept[i], i))]
 
 
-def apply(edits: list, head: Path, library: str) -> dict[str, str]:
+def apply(edits: list, head: Path, library: str, most: int) -> dict[str, str]:
     """The new text of each edited file. Only existing Lean files of the library can be edited."""
     texts = {}
     for edit in edits:
@@ -290,6 +287,10 @@ def apply(edits: list, head: Path, library: str) -> dict[str, str]:
         texts[name] = text.replace(edit["old"], edit["new"])
     if texts and all((head / n).read_text() == t for n, t in texts.items()):
         raise LeanError("the edits change nothing")
+    rows = patch(edits, head).splitlines()
+    size = sum(row[:1] in ("+", "-") and row[:4] not in ("+++ ", "--- ") for row in rows)
+    if size > most:
+        raise LeanError(f"the change adds and removes {size} lines, over the {most} allowed: describe it instead")
     return texts
 
 
@@ -316,9 +317,10 @@ class Reviewer:
                 return finding | {"checked": False}
             self.checks += 1
             try:
-                sources = apply(finding["edits"], self.workspace / "head", self.project.library)
-                changes = self.project.check(f"check-{self.checks}", sources, finding["demonstration"])
-                return finding | {"checked": True, "changes": changes}
+                head, most = self.workspace / "head", self.config["points"]["changed_lines"]
+                sources = apply(finding["edits"], head, self.project.library, most)
+                self.project.check(f"check-{self.checks}", sources, finding["demonstration"])
+                return finding | {"checked": True}
             except LeanError as error:
                 log(f"rejected ({attempt + 1}): {finding['file']}:{finding['line']}: {str(error)[-400:]}")
                 if attempt == self.config["points"]["repairs"] or time.monotonic() > self.deadline:
@@ -463,22 +465,6 @@ def patch(edits: list, head: Path) -> str:
     return "\n".join(rows)
 
 
-def describe(changes: dict, words: dict) -> str:
-    def marked(mark, declaration):
-        text = f"{declaration['kind']} {declaration['signature']}"
-        return "\n".join(f"{mark} {line}" for line in text.split("\n"))
-
-    rows = [marked("-", d) for d in changes["removed"]] + [marked("+", d) for d in changes["added"]]
-    rows += [f"{marked('-', old)}\n{marked('+', new)}" for old, new in changes["changed"]]
-    if not rows:
-        return words["same"]
-    text = "\n".join(rows)
-    if len(text) > 4000:
-        names = [d["name"] for d in changes["removed"] + changes["added"]] + [new["name"] for _, new in changes["changed"]]
-        return words["changes"] + " " + ", ".join(f"`{n}`" for n in names[:30])
-    return f"{words['changes']}\n\n{fenced(text, 'diff')}"
-
-
 def write_up(result: dict, diff: str, head: Path) -> dict:
     comments, loose, words, shown = [], [], WORDS[result["language"]], diff_lines(diff)
     for point in result["points"]:
@@ -492,7 +478,7 @@ def write_up(result: dict, diff: str, head: Path) -> dict:
                 change = fenced(patch(point["edits"], head), "diff")
                 if len(change) < 20000:
                     parts.append(folded(change, words["patch"]))
-            parts.append(f"{words['checked']} {describe(point['changes'], words)}")
+            parts.append(words["checked"])
         if point["checked"] and point["demonstration"]:
             code = fenced(point["demonstration"], "lean")
             if code.count("\n") > 15:

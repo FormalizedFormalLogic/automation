@@ -10,7 +10,6 @@ caches. Everything above holds code anybody may have written, which Lean runs wh
 gets no network, no credentials and no way to write outside its own layer.
 """
 
-import json
 import os
 import re
 import shutil
@@ -175,48 +174,23 @@ class Project:
         container.run("ask-lean-tools", timeout=90)
         return container.socket
 
-    def declarations(self, container: Container, files: list[str]) -> dict:
-        modules = [f.removesuffix(".lean").replace("/", ".") for f in files]
-        out = container.run('lake env lean --run /opt/Declarations.lean "$@"', *modules, timeout=self.limits["check"])
-        found = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
-        return {d["name"]: d for d in found}
-
-    def check(self, name: str, sources: dict[str, str], demonstration: str | None) -> dict:
+    def check(self, name: str, sources: dict[str, str], demonstration: str | None) -> None:
         """Build the project with the given files replaced, and compile a demonstration against it.
 
-        Raises `LeanError` if anything fails; otherwise says which declarations are not what they were.
+        Raises `LeanError` if anything fails.
         """
         if demonstration and (word := FORBIDDEN.search(demonstration)):
             raise LeanError(f"the demonstration uses `{word[0]}`")
-        limit, changes = self.limits["check"], {}
+        limit = self.limits["check"]
         with self.layer(name) as container:
             if sources:
-                before = self.declarations(container, list(sources))
                 for path, text in sources.items():
                     container.run('cat > "$1"', path, timeout=30, stdin=text)
                 container.run('lake build "$1" --wfail && just axiom-audit', self.library, timeout=limit)
-                changes = compare(before, self.declarations(container, list(sources)))
-                if any(d["kind"] == "axiom" for d in [*changes["added"], *(new for _, new in changes["changed"])]):
-                    raise LeanError("the change adds or alters an axiom")
             if demonstration:
                 text = demonstration if "import " in demonstration else f"import {self.library}\n\n{demonstration}"
                 container.run("cat > /tmp/Demonstration.lean", timeout=30, stdin=text)
                 container.run("lake env lean -DwarningAsError=true /tmp/Demonstration.lean", timeout=limit)
-        return changes
 
     def clean(self) -> None:
         remove(self.job)
-
-
-def compare(before: dict, after: dict) -> dict:
-    """What changed in meaning: a new proof of the same theorem does not count."""
-    same = ("kind", "type", "body")
-    return {
-        "removed": [before[n] for n in before if n not in after],
-        "added": [after[n] for n in after if n not in before],
-        "changed": [
-            (before[n], after[n])
-            for n in before
-            if n in after and any(before[n][key] != after[n][key] for key in same)
-        ],
-    }
