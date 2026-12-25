@@ -1,7 +1,7 @@
 // What the model is asked.
 
 import { z } from "zod";
-import type { Language } from "./protocol.ts";
+import type { Language } from "../protocol.ts";
 import settings from "./settings.ts";
 import { WORDS } from "./text.ts";
 

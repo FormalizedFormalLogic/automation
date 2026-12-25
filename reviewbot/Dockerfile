@@ -39,7 +39,8 @@ WORKDIR /build
 COPY reviewbot/package.json reviewbot/bun.lock ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY reviewbot/config.toml ./
-COPY reviewbot/src ./src
+COPY reviewbot/src/protocol.ts ./src/
+COPY reviewbot/src/server ./src/server
 RUN bun run build
 
 FROM debian:trixie-slim

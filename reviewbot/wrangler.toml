@@ -1,5 +1,5 @@
 name = "ffl-automaton"
-main = "src/worker.ts"
+main = "src/worker/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 preview_urls = false

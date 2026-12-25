@@ -1,4 +1,4 @@
-import settings from "../config.toml";
+import settings from "../../config.toml";
 import type { Model } from "./models.ts";
 
 export default settings as {

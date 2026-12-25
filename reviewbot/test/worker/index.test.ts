@@ -1,7 +1,7 @@
 import { afterEach, spyOn, test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync } from "node:crypto";
-import worker, { command } from "../src/worker.ts";
+import worker, { command } from "../../src/worker/index.ts";
 
 const queued: object[] = [];
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

@@ -2,10 +2,10 @@
   "name": "ffl-reviewbot",
   "private": true,
   "type": "module",
-  "exports": "./src/review.ts",
+  "exports": "./src/server/review.ts",
   "scripts": {
     "check": "tsc",
-    "build": "bun build --compile --minify-syntax --sourcemap=inline --outfile dist/ffl-reviewbot src/server.ts",
+    "build": "bun build --compile --minify-syntax --sourcemap=inline --outfile dist/ffl-reviewbot src/server/main.ts",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

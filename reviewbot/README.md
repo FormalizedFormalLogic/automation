@@ -2,11 +2,13 @@
 
 What answers `@ffl-automaton review`.
 
-1. The **worker** ([`src/worker.ts`](src/worker.ts)), at `automaton.formalizedformallogic.org`, receives the comment, checks that its author has write access, and puts a request in a queue.
-2. The **server** ([`src/server.ts`](src/server.ts)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
+1. The **worker** ([`src/worker/`](src/worker)), at `automaton.formalizedformallogic.org`, receives the comment, checks that its author has write access, and puts a request in a queue.
+2. The **server** ([`src/server/`](src/server)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
 3. The worker posts it under the name of the App. It always posts a comment, never an approval or a request for changes.
 
-What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`wrangler.toml`](wrangler.toml). The review itself is a library, [`src/review.ts`](src/review.ts), that knows nothing of the queue or the worker.
+The two share only the messages between them, in [`src/protocol.ts`](src/protocol.ts).
+
+What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`wrangler.toml`](wrangler.toml). The review itself is a library, [`src/server/review.ts`](src/server/review.ts), that knows nothing of the queue or the worker.
 
 ## Who can do what
 

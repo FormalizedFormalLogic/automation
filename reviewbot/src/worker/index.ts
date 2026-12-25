@@ -6,7 +6,7 @@ import type { Queue } from "@cloudflare/workers-types";
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import { verify } from "@octokit/webhooks-methods";
-import { type Language, type Request as Wanted, Result, SIGNATURE } from "./protocol.ts";
+import { type Language, type Request as Wanted, Result, SIGNATURE } from "../protocol.ts";
 
 export interface Env {
   OWNER: string;

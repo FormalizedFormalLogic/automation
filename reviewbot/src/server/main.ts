@@ -8,7 +8,7 @@
 import { join } from "node:path";
 import { sign } from "@octokit/webhooks-methods";
 import { remove } from "./lean.ts";
-import { Language, Request, type Result, SIGNATURE } from "./protocol.ts";
+import { Language, Request, type Result, SIGNATURE } from "../protocol.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";

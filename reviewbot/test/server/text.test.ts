@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { diffLines, fenced, type Outcome, type Point, tame, WORDS, writeUp } from "../src/text.ts";
+import { diffLines, fenced, type Outcome, type Point, tame, WORDS, writeUp } from "../../src/server/text.ts";
 
 const DIFF = `\
 diff --git a/A.lean b/A.lean
