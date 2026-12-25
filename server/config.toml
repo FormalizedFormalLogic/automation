@@ -24,6 +24,11 @@ changed_lines = 20
 # How often the model may correct a proposal that Lean rejected.
 repairs = 2
 
+[accept]
+# The same for a change that a maintainer accepted, which may be larger.
+changed_lines = 100
+repairs = 2
+
 [limits]
 # In seconds: building the pull request, one check, one answer of the model, and the whole review.
 build = 1500

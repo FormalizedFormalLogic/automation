@@ -110,9 +110,23 @@ async function tryBuild(project: Project, base: string, head: string): Promise<s
   }
 }
 
-/** Review a pull request, and return what to post. `state` is where toolchains and records are kept. */
-export async function review(state: string, repo: string, pr: number, language: Language): Promise<Review> {
-  const job = join(state, "jobs", `${repo.split("/")[1]}-${pr}-${Date.now()}`);
+/** A pull request, laid out for a model and built. */
+export interface Pull {
+  name: string;
+  head: string;
+  diff: string;
+  /** Why Lean cannot be used, if it cannot. */
+  problem: string | null;
+  read: Read;
+  ask<T>(model: Model, prompt: string, schema: z.ZodType<T>): Promise<T>;
+  /** The new text of the edited files. Throws `LeanError` if the project does not build with them. */
+  check(proposal: Pick<Finding, "edits" | "demonstration">, most: number): Promise<Map<string, string>>;
+}
+
+/** Prepare a pull request for as long as `use` takes. `state` is where toolchains and records are kept. */
+export async function opened<T>(state: string, repo: string, pr: number, use: (pull: Pull) => Promise<T>): Promise<T> {
+  const name = `${repo.split("/")[1]}-${pr}-${Date.now()}`;
+  const job = join(state, "jobs", name);
   const workspace = join(job, "workspace");
   const project = new Project(state, repo, job, settings.limits);
   try {
@@ -129,35 +143,57 @@ export async function review(state: string, repo: string, pr: number, language: 
       return readFileSync(path, "utf8");
     };
     let steps = 0;
-    const toolsFor = (model: Model): Tools => ({
-      language,
-      lean: !problem,
-      async ask(prompt, schema) {
+    return await use({
+      name,
+      head,
+      diff,
+      problem,
+      read,
+      async ask(model, prompt, schema) {
         const view = { workspace, packages: join(project.path, ".lake/packages"), timeout: settings.limits.model };
         if (problem) return ask(model, prompt, schema, { ...view, lean: null });
         return project.explore(`explore-${++steps}`, (lean) => ask(model, prompt, schema, { ...view, lean }));
       },
-      async check({ edits, demonstration }) {
-        const sources = apply(edits, read, project.library, settings.points.changed_lines);
+      async check({ edits, demonstration }, most) {
+        const sources = apply(edits, read, project.library, most);
         await project.check(`check-${++steps}`, sources, demonstration);
+        return sources;
       },
     });
-
-    log("asking");
-    for (const key of settings.models) {
-      const model = settings.model[key]!;
-      try {
-        const points = await findPoints(toolsFor(model));
-        const outcome: Outcome = { head, model: model.name ?? key, language, problem, points };
-        await Bun.write(join(state, "records", `${job.split("/").at(-1)}.json`), JSON.stringify(outcome, null, 1));
-        return writeUp(outcome, diff, read);
-      } catch (error) {
-        if (!(error instanceof ModelError)) throw error;
-        log(`${key} failed: ${error.message}`);
-      }
-    }
-    throw new Refused("no model gave an answer");
   } finally {
     await project.clean();
   }
+}
+
+/** Let the first model do it that can. */
+export async function withModel<T>(use: (model: Model, name: string) => Promise<T>): Promise<T> {
+  log("asking");
+  for (const key of settings.models) {
+    const model = settings.model[key]!;
+    try {
+      return await use(model, model.name ?? key);
+    } catch (error) {
+      if (!(error instanceof ModelError)) throw error;
+      log(`${key} failed: ${error.message}`);
+    }
+  }
+  throw new Refused("no model gave an answer");
+}
+
+/** Review a pull request, and return what to post. */
+export async function review(state: string, repo: string, pr: number, language: Language): Promise<Review> {
+  return opened(state, repo, pr, async (pull) => {
+    const { name: record, head, problem } = pull;
+    const outcome = await withModel(async (model, name): Promise<Outcome> => {
+      const points = await findPoints({
+        language,
+        lean: !problem,
+        ask: (prompt, schema) => pull.ask(model, prompt, schema),
+        check: async (finding) => void (await pull.check(finding, settings.points.changed_lines)),
+      });
+      return { record, head, model: name, language, problem, points };
+    });
+    await Bun.write(join(state, "records", `${record}.json`), JSON.stringify(outcome, null, 1));
+    return writeUp(outcome, pull.diff, pull.read);
+  });
 }

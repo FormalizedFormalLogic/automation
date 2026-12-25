@@ -64,7 +64,7 @@ jobs:
 
 ## Review
 
-Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. It is in English, or in Japanese with `@ffl-automaton review ja`. What it proposes is built with Lean first.
+Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. It is in English, or in Japanese with `@ffl-automaton review ja`. What it proposes is built with Lean first. Answering a point with `@ffl-automaton apply` has it done, built and committed to the pull request.
 
 - [`worker/`](worker/README.md), on Cloudflare, receives the comment and posts the review.
 - [`server/`](server/README.md), on a machine of ours, does the review. The two are connected by a queue.

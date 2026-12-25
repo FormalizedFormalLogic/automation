@@ -8,6 +8,7 @@ export default settings as {
   max_diff_bytes: number;
   siblings: string[];
   points: { total: number; unchecked: number; repairs: number; changed_lines: number };
+  accept: { changed_lines: number; repairs: number };
   limits: { build: number; check: number; model: number; job: number };
   model: Record<string, Model>;
 };

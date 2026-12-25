@@ -2,12 +2,15 @@
 //
 //   ffl-reviewbot                     take requests from the queue, one at a time, for ever
 //   ffl-reviewbot OWNER/NAME N [ja]   review one pull request and print it, posting nothing
+//   ffl-reviewbot OWNER/NAME N apply COMMENT
+//                                     print the commit for a comment of a review, committing nothing
 //
 // It needs no access to GitHub beyond what is public: the worker posts what it hands over.
 
 import { join } from "node:path";
 import { sign } from "@octokit/webhooks-methods";
 import { z } from "zod";
+import { accept, type Commit } from "./accept.ts";
 import { remove } from "./lean.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
@@ -15,14 +18,20 @@ import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
 
 /** What the worker puts in the queue, as JSON. */
-const Request = z.object({ repository: z.string(), pr: z.int().positive(), language: Language });
+const Request = z.object({
+  repository: z.string(),
+  pr: z.int().positive(),
+  wanted: z.union([z.object({ review: Language }), z.object({ apply: z.int() })]),
+});
 type Request = z.infer<typeof Request>;
 
 /** What the worker takes at `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
   pr: number;
-  outcome: { review: Review } | { failure: string };
+  /** The comment that was accepted, if this is not about a review. */
+  comment?: number;
+  outcome: { review: Review } | { commit: Commit } | { failure: string };
 }
 
 const STATE = "/state";
@@ -49,6 +58,15 @@ async function lock() {
   return holder;
 }
 
+class HttpError extends Error {
+  readonly status: number;
+
+  constructor(host: string, status: number) {
+    super(`${host} answered ${status}`);
+    this.status = status;
+  }
+}
+
 async function post(url: string, body: string, headers: Record<string, string>): Promise<Response> {
   const response = await fetch(url, {
     method: "POST",
@@ -56,7 +74,7 @@ async function post(url: string, body: string, headers: Record<string, string>):
     body,
     signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`);
+  if (!response.ok) throw new HttpError(new URL(url).host, response.status);
   return response;
 }
 
@@ -74,31 +92,43 @@ async function queue(action: "pull" | "ack", data: object): Promise<Message[]> {
   return answer.result?.messages ?? [];
 }
 
-async function handOver(result: Result): Promise<void> {
+/** Returns whether it is settled: a commit is refused if the pull request has moved on. */
+async function handOver(result: Result): Promise<boolean> {
   const body = JSON.stringify(result);
   const headers = { "X-Signature-256": await sign(setting("RESULTS_SECRET"), body) };
   for (const wait of [5, 20, 80, 0]) {
     try {
       await post(`${settings.worker}/results`, body, headers);
-      return;
+      return true;
     } catch (error) {
+      if (error instanceof HttpError && error.status === 409) return false;
       log(`handing over failed: ${error}`);
       await Bun.sleep(wait * 1000);
     }
   }
+  return true;
 }
 
-async function work({ repository, pr, language }: Request, attempts: number): Promise<void> {
-  let outcome: Result["outcome"];
-  try {
-    if (attempts > 2) throw new Refused("it was interrupted twice");
-    outcome = { review: await review(STATE, `${settings.owner}/${repository}`, pr, language) };
-  } catch (error) {
-    // The details of anything unexpected may show this machine, so they stay in its log.
-    if (!(error instanceof Refused)) console.error(error);
-    outcome = { failure: error instanceof Refused ? error.message : "something went wrong" };
+async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
+  const repo = `${settings.owner}/${repository}`;
+  const comment = "apply" in wanted ? { comment: wanted.apply } : {};
+  for (let round = 0; ; round++) {
+    let outcome: Result["outcome"];
+    try {
+      if (attempts > 2) throw new Refused("it was interrupted twice");
+      if (round > 2) throw new Refused("the pull request keeps changing");
+      outcome =
+        "apply" in wanted
+          ? { commit: await accept(STATE, repo, pr, wanted.apply) }
+          : { review: await review(STATE, repo, pr, wanted.review) };
+    } catch (error) {
+      // The details of anything unexpected may show this machine, so they stay in its log.
+      if (!(error instanceof Refused)) console.error(error);
+      outcome = { failure: error instanceof Refused ? error.message : "something went wrong" };
+    }
+    if (await handOver({ repository, pr, ...comment, outcome })) return;
+    log("the pull request has moved on");
   }
-  await handOver({ repository, pr, outcome });
 }
 
 async function serve(): Promise<never> {
@@ -122,13 +152,16 @@ async function serve(): Promise<never> {
 }
 
 if (import.meta.main) {
-  const [repo, pr, language] = process.argv.slice(2);
+  const [repo, pr, language, comment] = process.argv.slice(2);
   try {
     await using _ = await lock();
     // What an interrupted run left behind.
     await remove(join(STATE, "jobs"));
     if (repo) {
-      const result = await review(STATE, repo, Number(pr), Language.parse(language ?? "en"));
+      const result =
+        language === "apply"
+          ? await accept(STATE, repo, Number(pr), Number(comment))
+          : await review(STATE, repo, Number(pr), Language.parse(language ?? "en"));
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
     }

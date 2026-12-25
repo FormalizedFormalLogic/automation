@@ -2,17 +2,20 @@
 
 What does the automated review, in a container on a machine of ours. It takes requests from a queue, one at a time. For each it clones and builds the pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
 
+When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. The change is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
+
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library; [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 
-This reviews a pull request and prints the result without posting it. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
+The first reviews a pull request, the second makes the change of a comment of a review. Both print the result, and post and commit nothing. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
 
 ```bash
 docker compose build
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> ja
+docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> apply <comment>
 ```
 
 ## Running it

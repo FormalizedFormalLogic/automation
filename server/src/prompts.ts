@@ -7,6 +7,14 @@ import { type Language, WORDS } from "./text.ts";
 /** Where this repository is, for the directions the model is given. */
 export const ROOT = process.env.REPOSITORY_ROOT ?? "/app";
 
+const Edits = z.array(
+  z.strictObject({
+    file: z.string().describe("path relative to head/"),
+    old: z.string().describe("text that occurs exactly once in the file"),
+    new: z.string(),
+  }),
+);
+
 export const Finding = z.strictObject({
   kind: z.enum(["definition", "needed", "duplicate", "hypothesis", "proof", "text"]),
   file: z.string().describe("path relative to head/"),
@@ -14,15 +22,7 @@ export const Finding = z.strictObject({
   line: z.int().describe("last line; equal to start_line for a single line"),
   comment: z.string().describe("the text to post"),
   evidence: z.string().describe("files and declarations read; not posted"),
-  edits: z
-    .array(
-      z.strictObject({
-        file: z.string().describe("path relative to head/"),
-        old: z.string().describe("text that occurs exactly once in the file"),
-        new: z.string(),
-      }),
-    )
-    .describe("the change proposed, or empty"),
+  edits: Edits.describe("the change proposed, or empty"),
   demonstration: z.string().nullable().describe("Lean code that proves the claim, or null"),
 });
 export type Finding = z.infer<typeof Finding>;
@@ -36,6 +36,12 @@ export const Verdict = z.strictObject({
 });
 export type Verdict = z.infer<typeof Verdict>;
 export const Verdicts = z.strictObject({ verdicts: z.array(Verdict) });
+
+export const Change = z.strictObject({
+  edits: Edits.describe("the change, or empty if it cannot be made"),
+  reason: z.string().describe("if there are no edits, why, in one sentence"),
+});
+export type Change = z.infer<typeof Change>;
 
 const LAYOUT = `\
 The working directory holds:
@@ -140,3 +146,36 @@ edits and no demonstration. Keep the comment true to what is proposed, and in \
 ${WORDS[language].language}.
 
 ${ANSWER}`;
+
+export const acceptPrompt = async (
+  comment: { file: string; line: number | null; text: string },
+  failed: { edits: Change["edits"]; error: string } | null,
+) => `\
+A maintainer of a Lean 4 project accepted the review comment below, on a pull request. Make the change \
+it proposes.
+
+${LAYOUT}
+${WITH_LEAN}
+# The comment
+
+On \`${comment.file}\`${comment.line ? `, line ${comment.line}` : ""}; the pull request may have moved on since.
+
+${comment.text}
+
+${
+  failed
+    ? `# What was tried\n\n${JSON.stringify(failed.edits, null, 1)}\n\nIt was rejected:\n\n${failed.error}\n`
+    : ""
+}
+# Output
+
+- Do what the comment proposes and nothing else, following \`directions/\`. Include the uses it affects.
+- What the comment shows under a name of its own, as a proof that it works, is meant to take the place \
+of the original, under the name of the original.
+- \`edits\` replace text that occurs exactly once in an existing \`.lean\` file of the library, and are \
+applied in order. They may add and remove ${settings.accept.changed_lines} lines in all.
+- Afterwards the whole project is built, without warnings or \`sorry\`, and the change is committed. \
+Nobody looks at it before that, so try it with the tools first.
+- If the comment proposes nothing definite, or it is already done, or it cannot be done, return no \
+edits and say why in \`reason\`, in the language of the comment.
+`;

@@ -8,7 +8,7 @@ import { ROOT } from "./prompts.ts";
 import { run } from "./sandbox.ts";
 import settings from "./settings.ts";
 
-/** The review cannot be done, for a reason worth telling whoever asked. */
+/** What was asked for cannot be done, for a reason worth telling whoever asked. */
 export class Refused extends Error {}
 
 // Everything read is public; a token only raises the limit on requests.
@@ -27,6 +27,13 @@ export async function pullRequest(repo: string, pr: number) {
     ...inline.map((c) => ({ author: c.user?.login, file: c.path, line: c.line, text: c.body })),
   ];
   return { head: pull.head.sha, evidence: { title: pull.title, description: pull.body, discussion } };
+}
+
+/** A comment on a line of a pull request. */
+export async function reviewComment(repo: string, id: number) {
+  const [owner, name] = repo.split("/") as [string, string];
+  const { data } = await github.rest.pulls.getReviewComment({ owner, repo: name, comment_id: id });
+  return { file: data.path, line: data.line ?? data.original_line ?? null, text: data.body };
 }
 
 /** Links become plain files, and what a model would take for its own configuration goes. */

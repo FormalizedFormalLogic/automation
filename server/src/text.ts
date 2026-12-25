@@ -22,6 +22,13 @@ export interface Review {
 }
 
 const MARKER = "<!-- ffl-automaton:review -->";
+/** Leads from a comment back to what was proposed. */
+const marker = (record: string, index: number) => `<!-- ffl-automaton:point ${record}/${index} -->`;
+
+export function recordOf(comment: string): { record: string; index: number } | null {
+  const match = comment.match(/<!-- ffl-automaton:point ([\w-]+)\/(\d+) -->\s*$/);
+  return match && { record: match[1]!, index: Number(match[2]) };
+}
 
 export const WORDS = {
   en: {
@@ -40,6 +47,7 @@ export const WORDS = {
     checked: "Checked by Lean: the project builds with this change.",
     demonstrated: "Checked by Lean:",
     patch: "The change",
+    accept: "Reply `@ffl-automaton apply` to a point to have it done, built and committed.",
   },
   ja: {
     language: "Japanese",
@@ -57,6 +65,7 @@ export const WORDS = {
     checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
     demonstrated: "Lean で確認済み：",
     patch: "変更内容",
+    accept: "指摘に `@ffl-automaton apply` と返信すると，変更を当て，ビルドを確かめてからコミットします．",
   },
 } as const;
 
@@ -66,6 +75,7 @@ export type Edit = Finding["edits"][number];
 export type Read = (file: string) => string;
 
 export interface Outcome {
+  record: string;
   head: string;
   model: string;
   language: Language;
@@ -113,8 +123,9 @@ export function fenced(text: string, kind: string): string {
   return `${fence}${kind}\n${text.replace(/^\n+|\n+$/g, "")}\n${fence}`;
 }
 
-const folded = (text: string, title: string) =>
-  `<details><summary>${title}</summary>\n\n${text}\n\n</details>`;
+/** Something long is folded. */
+const brief = (text: string, title: string) =>
+  text.split("\n").length > 15 ? `<details><summary>${title}</summary>\n\n${text}\n\n</details>` : text;
 
 /** The new text of each edited file. */
 export function edited(edits: Edit[], read: Read): Map<string, string> {
@@ -144,47 +155,22 @@ const covers = (lines: Set<number> | undefined, first: number, last: number) => 
   return first <= last;
 };
 
-/** A single edit within the diff, as whole lines, which GitHub can apply with one click. */
-function suggestion(point: Point, read: Read, lines: Set<number> | undefined) {
-  const [edit, ...others] = point.edits;
-  if (!edit || others.length || edit.file !== point.file) return null;
-  const text = read(edit.file);
-  const start = text.indexOf(edit.old);
-  const end = start + edit.old.length;
-  const opening = start && text.lastIndexOf("\n", start - 1) + 1;
-  // An edit ending in a line break reaches up to that line, not into the next one.
-  const whole = edit.old.endsWith("\n") && edit.new.endsWith("\n");
-  const found = text.indexOf("\n", whole ? end - 1 : end);
-  const closing = found < 0 ? text.length : found;
-  const first = text.slice(0, opening).split("\n").length;
-  const last = first + text.slice(opening, closing).split("\n").length - 1;
-  if (!covers(lines, first, last)) return null;
-  const replacement = text.slice(opening, start) + edit.new + text.slice(end, closing);
-  return { first, last, text: replacement.replace(/\n+$/, "") };
-}
-
-export function writeUp({ head, model, language, problem, points }: Outcome, diff: string, read: Read): Review {
+export function writeUp({ record, head, model, language, problem, points }: Outcome, diff: string, read: Read): Review {
   const words = WORDS[language];
   const shown = diffLines(diff);
   const comments: Review["comments"] = [];
   const loose: string[] = [];
-  for (const point of points) {
+  for (const [index, point] of points.entries()) {
     const lines = shown.get(point.file);
-    let { start_line: first, line: last } = point;
+    const { start_line: first, line: last } = point;
     const parts = [`**${words[point.kind]}** ${tame(point.comment.trim())}`];
     if (point.checked && point.edits.length) {
-      const direct = suggestion(point, read, lines);
-      if (direct) {
-        [first, last] = [direct.first, direct.last];
-        parts.push(fenced(direct.text, "suggestion"));
-      } else {
-        parts.push(folded(fenced(patch(point.edits, read), "diff"), words.patch));
-      }
-      parts.push(words.checked);
+      // Not as suggestions of GitHub: those are committed without a build.
+      parts.push(brief(fenced(patch(point.edits, read), "diff"), words.patch), words.checked);
     }
     if (point.checked && point.demonstration) {
       const code = fenced(point.demonstration, "lean");
-      parts.push(words.demonstrated, code.split("\n").length > 15 ? folded(code, words.proof) : code);
+      parts.push(words.demonstrated, brief(code, words.proof));
     }
     const body = parts.join("\n\n");
     if (!lines?.has(last)) {
@@ -197,12 +183,13 @@ export function writeUp({ head, model, language, problem, points }: Outcome, dif
       line: last,
       side: "RIGHT",
       ...(range && { start_line: first, start_side: "RIGHT" as const }),
-      body,
+      body: `${body}\n\n${marker(record, index)}`,
     });
   }
   const count = points.length;
   const body = [
     words[count === 0 ? "none" : count === 1 ? "one" : "some"].replace("{}", String(count)),
+    ...(comments.length ? [words.accept] : []),
     ...loose,
     ...(problem ? [words.unavailable.replace("{}", tame(problem))] : []),
     `<sub>${words.footer.replace("{}", model).replace("{}", head.slice(0, 7))}</sub>\n${MARKER}`,
