@@ -18,6 +18,12 @@ jobs:
   reviewbot:
     name: Check the review bot
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        part: [worker, server]
+    defaults:
+      run:
+        working-directory: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -25,7 +31,7 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
-      - run: bun run --filter ffl-reviewbot-server build
+      - run: bun run build
   dockerfile:
     name: Lint the Dockerfile
     runs-on: ubuntu-latest

@@ -7,7 +7,7 @@ import { collect, pullRequest, Refused } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
 import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
-import type { Language, Review } from "../../protocol.ts";
+import type { Language, Review } from "../../worker/src/protocol.ts";
 import settings from "./settings.ts";
 import { type Edit, edited, type Outcome, patch, type Point, type Read, writeUp } from "./text.ts";
 

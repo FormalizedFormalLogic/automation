@@ -2,7 +2,7 @@
 
 import { structuredPatch } from "diff";
 import type { Finding } from "./prompts.ts";
-import type { Language, Review } from "../../protocol.ts";
+import type { Language, Review } from "../../worker/src/protocol.ts";
 
 const MARKER = "<!-- ffl-automaton:review -->";
 

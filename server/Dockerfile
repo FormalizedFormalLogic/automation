@@ -35,15 +35,12 @@ RUN curl -fsSL -o /tmp/install.sh https://claude.ai/install.sh \
   && install -m 755 "$(readlink -f "$HOME/.local/bin/claude")" /claude
 
 FROM oven/bun:1.5.0-slim AS server
-WORKDIR /build
-COPY package.json bun.lock ./
-COPY worker/package.json ./worker/
-COPY server/package.json ./server/
-RUN bun install --frozen-lockfile --production --ignore-scripts
-COPY protocol.ts ./
-COPY server/config.toml ./server/
-COPY server/src ./server/src
 WORKDIR /build/server
+COPY server/package.json server/bun.lock ./
+RUN bun install --frozen-lockfile --production --ignore-scripts
+COPY server/config.toml ./
+COPY server/src ./src
+COPY worker/src/protocol.ts /build/worker/src/
 RUN bun run build
 
 FROM debian:trixie-slim

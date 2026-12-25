@@ -6,7 +6,7 @@ What answers `@ffl-automaton review`.
 2. The **server** ([`src/`](src)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
 3. The worker posts it under the name of the App. It always posts a comment, never an approval or a request for changes.
 
-The two share only the messages between them, in [`protocol.ts`](../protocol.ts).
+The two share only the messages between them, in [`worker/src/protocol.ts`](../worker/src/protocol.ts).
 
 What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`worker/wrangler.toml`](../worker/wrangler.toml). The review itself is a library, [`src/review.ts`](src/review.ts), that knows nothing of the queue or the worker.
 
@@ -59,6 +59,6 @@ From `worker/`, after `bun install`, logged in to the Cloudflare account that ho
 
 ## Changing it
 
-Merging deploys nothing. After `bun run check` at the root of the repository, deploy the worker with `bun run deploy` in `worker/`, or the server with `docker compose up -d --build` here.
+Merging deploys nothing. After `bun run check` in the directory concerned, deploy the worker with `bun run deploy` in `worker/`, or the server with `docker compose up -d --build` here.
 
 The versions of the Lean tools are fixed in `lean-tools/uv.lock`; renew them with `uv lock --upgrade` there.

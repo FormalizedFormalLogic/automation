@@ -8,7 +8,7 @@
 import { join } from "node:path";
 import { sign } from "@octokit/webhooks-methods";
 import { remove } from "./lean.ts";
-import { Language, Request, type Result, SIGNATURE } from "../../protocol.ts";
+import { type Request, type Result, SIGNATURE } from "../../worker/src/protocol.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
@@ -98,7 +98,7 @@ async function serve(): Promise<never> {
     try {
       const messages = await queue("pull", pull);
       for (const { body, attempts, lease_id } of messages) {
-        await work(Request.parse(JSON.parse(body)), attempts);
+        await work(JSON.parse(body) as Request, attempts);
         await queue("ack", { acks: [{ lease_id }], retries: [] });
       }
       if (!messages.length) await Bun.sleep(PAUSE);
@@ -116,7 +116,7 @@ if (import.meta.main) {
     // What an interrupted run left behind.
     await remove(join(STATE, "jobs"));
     if (repo) {
-      const result = await review(STATE, repo, Number(pr), Language.parse(language ?? "en"));
+      const result = await review(STATE, repo, Number(pr), language === "ja" ? "ja" : "en");
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
     }

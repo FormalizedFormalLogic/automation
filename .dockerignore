@@ -1,11 +1,9 @@
 *
 !AGENTS.md
 !directions
-!bun.lock
-!package.json
-!protocol.ts
-!worker/package.json
+!server/bun.lock
 !server/config.toml
 !server/lean-tools
 !server/package.json
 !server/src
+!worker/src/protocol.ts

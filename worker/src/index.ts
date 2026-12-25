@@ -2,11 +2,10 @@
 // what, and puts requests in a queue. A machine elsewhere works through them and hands the results
 // back, and they are posted from here, so that the machine never holds a key to GitHub.
 
-import type { Queue } from "@cloudflare/workers-types";
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import { verify } from "@octokit/webhooks-methods";
-import { type Language, type Request as Wanted, Result, SIGNATURE } from "../../protocol.ts";
+import { type Language, type Request as Wanted, type Result, SIGNATURE } from "./protocol.ts";
 
 export interface Env {
   OWNER: string;
@@ -31,7 +30,7 @@ export default {
     const app = createApp(env);
     try {
       if (results) {
-        await post(app, Result.parse(JSON.parse(payload)), env);
+        await post(app, JSON.parse(payload) as Result, env);
         return Response.json({});
       }
       await app.webhooks.receive({
@@ -66,8 +65,9 @@ async function post(app: App, { repository, pr, outcome }: Result, env: Env) {
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
   const github = await client(app, installation.id, target.repo);
   if ("review" in outcome) {
-    // Never a verdict.
-    await github.rest.pulls.createReview({ ...target, pull_number: pr, event: "COMMENT", ...outcome.review });
+    // Never a verdict, whatever else the result says.
+    const { commit_id, body, comments } = outcome.review;
+    await github.rest.pulls.createReview({ ...target, pull_number: pr, event: "COMMENT", commit_id, body, comments });
   } else {
     const body = `The review could not be done: ${outcome.failure}.`;
     await github.rest.issues.createComment({ ...target, issue_number: pr, body });
