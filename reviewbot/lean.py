@@ -42,15 +42,6 @@ def execute(command, *, timeout=None, stdin=None, cwd=None) -> str:
     return done.stdout
 
 
-def cache_options(trusted: bool) -> list[str]:
-    """Lake's artifact cache is shared by all projects, so only code from main may fill it.
-
-    What it holds is copied into the build directory, so that nothing above depends on it.
-    """
-    on = str(trusted).lower()
-    return ["-e", f"LAKE_ARTIFACT_CACHE={on}", "-e", "LAKE_RESTORE_ARTIFACTS=true", "-e", "LAKE_NO_CACHE=true"]
-
-
 def build_image() -> None:
     execute(["docker", "build", "-q", "-t", IMAGE, HERE / "container"])
 
@@ -71,37 +62,59 @@ def remove(job: Path) -> None:
     shutil.rmtree(job, ignore_errors=True)
 
 
-class Container:
-    """A running container that sees `lower` at /work and writes to `layer`."""
+class Layer:
+    """A writable directory over read-only ones, as containers see it at /work."""
 
-    def __init__(self, state: Path, lower: list[Path], layer: Path, *, trusted: bool, limits: dict):
+    def __init__(self, state: Path, lower: list[Path], path: Path, *, trusted: bool, limits: dict):
         for name in ("files", "scratch", "socket"):
-            (layer / name).mkdir(parents=True, exist_ok=True)
-        self.name = f"{IMAGE}-{uuid.uuid4().hex[:12]}"
-        self.socket = layer / "socket"
+            (path / name).mkdir(parents=True, exist_ok=True)
+        self.files, self.socket = path / "files", path / "socket"
         below = ":".join(str(p) for p in lower)
-        overlay = f"lowerdir={below},upperdir={layer / 'files'},workdir={layer / 'scratch'}"
+        overlay = f"lowerdir={below},upperdir={self.files},workdir={path / 'scratch'}"
         volume = "type=volume,dst=/work,volume-driver=local,volume-opt=type=overlay,volume-opt=device=overlay"
-        command = ["docker", "run", "--detach", "--init", "--name", self.name, "--label", IMAGE]
-        command += ["--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop", "ALL"]
-        command += ["--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:exec,mode=1777"]
-        command += ["--pids-limit", "4096", "--memory", limits["memory"], "--cpus", str(limits["cpus"])]
-        command += ["--mount", f'{volume},"volume-opt=o={overlay}"', "-v", f"{self.socket}:/socket"]
-        command += ["-v", f"{state / 'elan'}:/elan" + ("" if trusted else ":ro"), "-e", "HOME=/tmp"]
-        command += cache_options(trusted)
-        command += ["--network", "bridge" if trusted else "none"]
-        execute([*command, IMAGE, "sleep", "infinity"], timeout=120)
+        self.options = container_options(state, limits, trusted=trusted)
+        self.options += ["--mount", f'{volume},"volume-opt=o={overlay}"']
 
-    def run(self, script: str, *arguments: str, timeout: int, stdin: str | None = None) -> str:
-        # `timeout` inside as well: killing `docker exec` leaves the process behind.
-        inner = ["timeout", "--kill-after=10", str(timeout), "bash", "-euo", "pipefail", "-c", script, "bash"]
+    def run(self, script: str, *arguments: str, timeout: int, stdin: str = "") -> None:
+        """Run a script in a container of its own, which ends with it."""
+        run_container(self.options, script, *arguments, timeout=timeout, stdin=stdin)
+
+    @contextmanager
+    def tools(self):
+        """Serve the Lean tools meanwhile, on a socket in the directory this gives."""
+        name = f"{IMAGE}-{uuid.uuid4().hex[:12]}"
+        options = [*self.options, "--name", name, "-v", f"{self.socket}:/socket"]
         try:
-            return execute(["docker", "exec", "-i", self.name, *inner, *arguments], timeout=timeout + 30, stdin=stdin)
-        except subprocess.TimeoutExpired as error:
-            raise LeanError(f"no result within {timeout} s") from error
+            execute(["docker", "run", "--detach", *options, IMAGE], timeout=120)
+            # A model does without tools that do not start, and says nothing.
+            execute(["docker", "exec", name, "ask-lean-tools"], timeout=90)
+            yield self.socket
+        finally:
+            subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True)
 
-    def close(self) -> None:
-        subprocess.run(["docker", "rm", "--force", "--volumes", self.name], capture_output=True)
+
+def container_options(state: Path, limits: dict, *, trusted: bool) -> list[str]:
+    options = ["--rm", "--init", "--label", IMAGE, "--user", f"{os.getuid()}:{os.getgid()}"]
+    options += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"]
+    options += ["--tmpfs", "/tmp:exec,mode=1777", "-e", "HOME=/tmp", "--pids-limit", "4096"]
+    options += ["--memory", limits["memory"], "--cpus", str(limits["cpus"])]
+    options += ["--network", "bridge" if trusted else "none"]
+    options += ["-v", f"{state / 'elan'}:/elan" + ("" if trusted else ":ro")]
+    # Lake's artifact cache is shared by all projects, so only code from main may fill it. What it
+    # holds is copied into the build directory, so that nothing above depends on it.
+    for name, on in (("LAKE_ARTIFACT_CACHE", trusted), ("LAKE_RESTORE_ARTIFACTS", True), ("LAKE_NO_CACHE", True)):
+        options += ["-e", f"{name}={str(on).lower()}"]
+    return options
+
+
+def run_container(options: list[str], script: str, *arguments: str, timeout: int, stdin: str = "") -> None:
+    name = f"{IMAGE}-{uuid.uuid4().hex[:12]}"
+    command = ["docker", "run", "--interactive", "--name", name, *options, IMAGE]
+    try:
+        execute([*command, "bash", "-euo", "pipefail", "-c", script, "bash", *arguments], timeout=timeout, stdin=stdin)
+    except subprocess.TimeoutExpired as error:
+        subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True)
+        raise LeanError(f"no result within {timeout} s") from error
 
 
 class Project:
@@ -129,11 +142,8 @@ class Project:
         if done.exists() and done.read_text() == self.git("rev-parse", "HEAD"):
             return
         # The warm copy itself is written here, so it is mounted plainly.
-        command = ["docker", "run", "--rm", "--init", "--label", IMAGE, "--user", f"{os.getuid()}:{os.getgid()}"]
-        command += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", self.limits["memory"]]
-        command += ["--cpus", str(self.limits["cpus"]), "-e", "HOME=/tmp", *cache_options(True)]
-        command += ["-v", f"{self.state / 'elan'}:/elan", "-v", f"{self.main}:/work", IMAGE]
-        execute([*command, "bash", "-euc", self.PREPARE, "bash", self.library], timeout=3600)
+        options = [*container_options(self.state, self.limits, trusted=True), "-v", f"{self.main}:/work"]
+        run_container(options, self.PREPARE, self.library, timeout=3600)
         done.write_text(self.git("rev-parse", "HEAD"))
 
     PREPARE = """
@@ -148,30 +158,17 @@ class Project:
         if self.git("diff", "--name-only", base, head, "--", "lake-manifest.json", "lean-toolchain", "lakefile.toml"):
             raise LeanError("the pull request changes the dependencies")
         if base != self.git("rev-parse", "HEAD"):
-            with self.layer("base", trusted=True, keep=True) as container:
-                container.run(f'git checkout --quiet --force --detach "$2"\n{self.PREPARE}', self.library, base, timeout=3600)
-        with self.layer("head", keep=True) as container:
-            container.run('git checkout --quiet --force --detach "$1"', head, timeout=60)
-            container.run('lake build "$1" --wfail', self.library, timeout=self.limits["build"])
+            layer = self.layer("base", trusted=True)
+            layer.run(f'git checkout --quiet --force --detach "$2"\n{self.PREPARE}', self.library, base, timeout=3600)
+            self.lower = [layer.files, *self.lower]
+        layer = self.layer("head")
+        script = 'git checkout --quiet --force --detach "$2"\nlake build "$1" --wfail'
+        layer.run(script, self.library, head, timeout=self.limits["build"])
+        self.lower = [layer.files, *self.lower]
 
-    @contextmanager
-    def layer(self, name: str, *, trusted=False, keep=False):
-        """A container on top of what was kept so far; what it writes is discarded unless kept."""
-        path = self.job / "layers" / name
-        container = Container(self.state, self.lower, path, trusted=trusted, limits=self.limits)
-        try:
-            yield container
-        finally:
-            container.close()
-        if keep:
-            self.lower = [path / "files", *self.lower]
-
-    def serve(self, container: Container) -> Path:
-        """Offer the Lean tools of lean-lsp-mcp on a socket, and return the directory it is in."""
-        container.run("nohup socat UNIX-LISTEN:/socket/lean,fork EXEC:lean-tools >/tmp/lean-tools.log 2>&1 &", timeout=20)
-        # A model does without tools that do not start, and says nothing.
-        container.run("ask-lean-tools", timeout=90)
-        return container.socket
+    def layer(self, name: str, *, trusted=False) -> Layer:
+        """A fresh copy of what is built so far."""
+        return Layer(self.state, self.lower, self.job / "layers" / name, trusted=trusted, limits=self.limits)
 
     def check(self, name: str, sources: dict[str, str], demonstration: str | None) -> None:
         """Build the project with the given files replaced, and compile a demonstration against it.
@@ -180,16 +177,15 @@ class Project:
         """
         if demonstration and (word := FORBIDDEN.search(demonstration)):
             raise LeanError(f"the demonstration uses `{word[0]}`")
-        limit = self.limits["check"]
-        with self.layer(name) as container:
-            if sources:
-                for path, text in sources.items():
-                    container.run('cat > "$1"', path, timeout=30, stdin=text)
-                container.run('lake build "$1" --wfail', self.library, timeout=limit)
-            if demonstration:
-                text = demonstration if "import " in demonstration else f"import {self.library}\n\n{demonstration}"
-                container.run("cat > /tmp/Demonstration.lean", timeout=30, stdin=text)
-                container.run("lake env lean -DwarningAsError=true /tmp/Demonstration.lean", timeout=limit)
+        limit, layer = self.limits["check"], self.layer(name)
+        if sources:
+            for path, text in sources.items():
+                (layer.files / path).parent.mkdir(parents=True, exist_ok=True)
+                (layer.files / path).write_text(text)
+            layer.run('lake build "$1" --wfail', self.library, timeout=limit)
+        if demonstration:
+            text = demonstration if "import " in demonstration else f"import {self.library}\n\n{demonstration}"
+            layer.run("lake env lean -DwarningAsError=true --stdin", timeout=limit, stdin=text)
 
     def clean(self) -> None:
         remove(self.job)

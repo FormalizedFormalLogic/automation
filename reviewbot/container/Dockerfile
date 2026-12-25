@@ -38,4 +38,5 @@ ENV ELAN_HOME=/elan \
   PATH=/opt/lean-lsp-mcp/bin:/usr/local/bin:/usr/bin:/bin
 WORKDIR /work
 USER 65532:65532
-CMD ["sleep", "infinity"]
+# Serves the Lean tools, one process per connection. Builds run `lake` instead.
+CMD ["socat", "UNIX-LISTEN:/socket/lean,fork", "EXEC:lean-tools"]

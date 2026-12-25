@@ -306,8 +306,7 @@ class Reviewer:
         if not self.lean:
             return models.ask(self.model, prompt, schema, Sandbox(self.workspace, packages, None, limit))
         self.checks += 1
-        with self.project.layer(f"explore-{self.checks}") as container:
-            socket = self.project.serve(container)
+        with self.project.layer(f"explore-{self.checks}").tools() as socket:
             return models.ask(self.model, prompt, schema, Sandbox(self.workspace, packages, socket, limit))
 
     def settle(self, finding: dict) -> dict | None:
