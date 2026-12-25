@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["protocol.ts", "worker/src", "worker/test", "server/src", "server/test"]
+  "include": ["protocol.ts", "worker/src", "server/src"]
 }

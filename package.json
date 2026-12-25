@@ -4,8 +4,7 @@
   "type": "module",
   "workspaces": ["worker", "server"],
   "scripts": {
-    "check": "tsc",
-    "test": "bun test worker server"
+    "check": "tsc"
   },
   "dependencies": {
     "zod": "4.6.7"

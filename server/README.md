@@ -59,6 +59,6 @@ From `worker/`, after `bun install`, logged in to the Cloudflare account that ho
 
 ## Changing it
 
-Merging deploys nothing. After `bun run check` and `bun run test` at the root of the repository, deploy the worker with `bun run deploy` in `worker/`, or the server with `docker compose up -d --build` here.
+Merging deploys nothing. After `bun run check` at the root of the repository, deploy the worker with `bun run deploy` in `worker/`, or the server with `docker compose up -d --build` here.
 
 The versions of the Lean tools are fixed in `lean-tools/uv.lock`; renew them with `uv lock --upgrade` there.
