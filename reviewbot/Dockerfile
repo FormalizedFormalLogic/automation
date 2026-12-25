@@ -25,6 +25,15 @@ RUN mkdir /elan \
   && ln -s elan /elan/lake \
   && ln -s elan /elan/lean
 
+FROM debian:trixie-slim AS claude
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
+  && rm -rf /var/lib/apt/lists/*
+# The installer checks what it downloads, and leaves a link to the program under the home directory.
+RUN curl -fsSL -o /tmp/install.sh https://claude.ai/install.sh \
+  && bash /tmp/install.sh \
+  && install -m 755 "$(readlink -f "$HOME/.local/bin/claude")" /claude
+
 FROM oven/bun:1.5.0-slim AS server
 WORKDIR /build
 COPY reviewbot/package.json reviewbot/bun.lock ./
@@ -51,9 +60,7 @@ RUN apt-get update \
 COPY --from=lean-tools /opt/lean-tools /opt/lean-tools
 COPY --from=elan /elan/ /usr/local/bin/
 COPY --from=server /build/dist/ /usr/local/bin/
-# The package of Claude is a wrapper around one native program, which is all that is needed. Debian
-# has glibc, so not the one for musl.
-COPY --from=server /build/node_modules/@anthropic-ai/claude-code-linux-x64/claude /usr/local/bin/
+COPY --from=claude /claude /usr/local/bin/
 COPY AGENTS.md /app/
 COPY directions /app/directions
 VOLUME /state
