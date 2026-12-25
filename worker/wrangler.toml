@@ -20,4 +20,4 @@ enabled = true
 OWNER = "FormalizedFormalLogic"
 APP_ID = "4889477"
 # The projects where the commands work.
-REPOSITORIES = ["AlphaCentauri"]
+REPOSITORIES = ["AlphaCentauri", "BetaHydri", "Foundation"]
