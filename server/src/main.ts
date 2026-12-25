@@ -7,11 +7,22 @@
 
 import { join } from "node:path";
 import { sign } from "@octokit/webhooks-methods";
+import { z } from "zod";
 import { remove } from "./lean.ts";
-import { type Request, type Result, SIGNATURE } from "../../worker/src/protocol.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
+import { Language, type Review } from "./text.ts";
+
+// What is said to the worker and heard from it is described in the README.
+const Request = z.object({ repository: z.string(), pr: z.int().positive(), language: Language });
+type Request = z.infer<typeof Request>;
+
+interface Result {
+  repository: string;
+  pr: number;
+  outcome: { review: Review } | { failure: string };
+}
 
 const STATE = "/state";
 const PAUSE = 10_000;
@@ -64,7 +75,7 @@ async function queue(action: "pull" | "ack", data: object): Promise<Message[]> {
 
 async function handOver(result: Result): Promise<void> {
   const body = JSON.stringify(result);
-  const headers = { [SIGNATURE]: await sign(setting("RESULTS_SECRET"), body) };
+  const headers = { "X-Signature-256": await sign(setting("RESULTS_SECRET"), body) };
   for (const wait of [5, 20, 80, 0]) {
     try {
       await post(`${settings.worker}/results`, body, headers);
@@ -98,7 +109,7 @@ async function serve(): Promise<never> {
     try {
       const messages = await queue("pull", pull);
       for (const { body, attempts, lease_id } of messages) {
-        await work(JSON.parse(body) as Request, attempts);
+        await work(Request.parse(JSON.parse(body)), attempts);
         await queue("ack", { acks: [{ lease_id }], retries: [] });
       }
       if (!messages.length) await Bun.sleep(PAUSE);
@@ -116,7 +127,7 @@ if (import.meta.main) {
     // What an interrupted run left behind.
     await remove(join(STATE, "jobs"));
     if (repo) {
-      const result = await review(STATE, repo, Number(pr), language === "ja" ? "ja" : "en");
+      const result = await review(STATE, repo, Number(pr), Language.parse(language ?? "en"));
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
     }

@@ -6,4 +6,3 @@
 !server/lean-tools
 !server/package.json
 !server/src
-!worker/src/protocol.ts

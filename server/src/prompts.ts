@@ -1,9 +1,8 @@
 // What the model is asked.
 
 import { z } from "zod";
-import type { Language } from "../../worker/src/protocol.ts";
 import settings from "./settings.ts";
-import { WORDS } from "./text.ts";
+import { type Language, WORDS } from "./text.ts";
 
 /** Where this repository is, for the directions the model is given. */
 export const ROOT = process.env.REPOSITORY_ROOT ?? "/app";

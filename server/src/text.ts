@@ -1,8 +1,25 @@
 // The text of a review as GitHub shows it.
 
 import { structuredPatch } from "diff";
+import { z } from "zod";
 import type { Finding } from "./prompts.ts";
-import type { Language, Review } from "../../worker/src/protocol.ts";
+
+export const Language = z.enum(["en", "ja"]);
+export type Language = z.infer<typeof Language>;
+
+/** A review as the API of GitHub takes it. */
+export interface Review {
+  commit_id: string;
+  body: string;
+  comments: {
+    path: string;
+    line: number;
+    side: "RIGHT";
+    start_line?: number;
+    start_side?: "RIGHT";
+    body: string;
+  }[];
+}
 
 const MARKER = "<!-- ffl-automaton:review -->";
 

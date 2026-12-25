@@ -3,9 +3,19 @@
 // back, and they are posted from here, so that the machine never holds a key to GitHub.
 
 import { App } from "@octokit/app";
-import { Octokit } from "@octokit/rest";
+import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { verify } from "@octokit/webhooks-methods";
-import { type Language, type Request as Wanted, type Result, SIGNATURE } from "./protocol.ts";
+
+// What is said to the server and heard from it is described in `server/README.md`.
+type Language = "en" | "ja";
+
+interface Result {
+  repository: string;
+  pr: number;
+  outcome:
+    | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
+    | { failure: string };
+}
 
 export interface Env {
   OWNER: string;
@@ -23,7 +33,7 @@ export default {
     const results = new URL(request.url).pathname === "/results";
     const payload = await request.text();
     const secret = results ? env.RESULTS_SECRET : env.WEBHOOK_SECRET;
-    const signature = request.headers.get(results ? SIGNATURE : "X-Hub-Signature-256") ?? "";
+    const signature = request.headers.get(results ? "X-Signature-256" : "X-Hub-Signature-256") ?? "";
     if (!signature || !(await verify(secret, payload, signature))) {
       return new Response("bad signature\n", { status: 401 });
     }
@@ -99,7 +109,7 @@ function createApp(env: Env): App {
     });
     if (data.permission !== "admin" && data.permission !== "write") return;
 
-    const wanted: Wanted = { repository: target.repo, pr: issue.number, language: asked.language };
+    const wanted = { repository: target.repo, pr: issue.number, language: asked.language };
     // As text, since a queue read over HTTP delivers JSON encoded in base64.
     await env.REQUESTS.send(JSON.stringify(wanted), { contentType: "text" });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });

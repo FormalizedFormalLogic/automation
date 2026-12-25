@@ -6,9 +6,24 @@ What answers `@ffl-automaton review`.
 2. The **server** ([`src/`](src)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
 3. The worker posts it under the name of the App. It always posts a comment, never an approval or a request for changes.
 
-The two share only the messages between them, in [`worker/src/protocol.ts`](../worker/src/protocol.ts).
-
 What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`worker/wrangler.toml`](../worker/wrangler.toml). The review itself is a library, [`src/review.ts`](src/review.ts), that knows nothing of the queue or the worker.
+
+## What they say to each other
+
+The two share no code, only these messages in JSON. Change both sides together.
+
+The worker puts a request in the queue, as text; `language` is `en` or `ja`:
+
+```json
+{ "repository": "AlphaCentauri", "pr": 882, "language": "ja" }
+```
+
+The server answers with `POST /results`. The header `X-Signature-256` is `sha256=` and the HMAC-SHA256 of the body in hexadecimal, with `RESULTS_SECRET` as the key, as GitHub signs its webhooks. `review` holds `commit_id`, `body` and `comments` as [GitHub takes them](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request); if there is none, `failure` says why in its place:
+
+```json
+{ "repository": "AlphaCentauri", "pr": 882, "outcome": { "review": { "commit_id": "…", "body": "…", "comments": [] } } }
+{ "repository": "AlphaCentauri", "pr": 882, "outcome": { "failure": "the diff is too large" } }
+```
 
 ## Who can do what
 
