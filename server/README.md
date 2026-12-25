@@ -1,62 +1,44 @@
-# Review bot
+# Review server
 
-What answers `@ffl-automaton review`.
+What does the automated review, in a container on a machine of ours. It takes requests from a queue, one at a time. For each it clones and builds the pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
 
-1. The **worker** ([`../worker/`](../worker)), at `automaton.formalizedformallogic.org`, receives the comment, checks that its author has write access, and puts a request in a queue.
-2. The **server** ([`src/`](src)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
-3. The worker posts it under the name of the App. It always posts a comment, never an approval or a request for changes.
-
-What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`worker/wrangler.toml`](../worker/wrangler.toml). The review itself is a library, [`src/review.ts`](src/review.ts), that knows nothing of the queue or the worker.
-
-## Who can do what
-
-A pull request can contain anything, and Lean runs code while it compiles. So each part holds only what it needs:
-
-| part | network | credentials |
-| --- | --- | --- |
-| worker | GitHub | the key of the App |
-| server | GitHub, the queue, the worker | the queue, the secret shared with the worker, and the model's |
-| model, in a sandbox of the server | yes, for its own service | its own |
-| Lean on a pull request, in a sandbox of the server | none | none |
-
-The model sees the workspace and nothing else, can only read, and uses Lean through a socket. Whether something is "checked by Lean" is decided by the server, on a fresh copy, and never by what the model says. A pull request that sets out to deceive this check can: the label is a help to the reader of the change below it, not a proof about it.
-
-The sandboxes are made with `bwrap`. For an ordinary user to make one inside a container, [`compose.yaml`](compose.yaml) turns off the system call filter of Docker and its masking of `/proc`. In return the container has no capabilities, cannot gain privileges, is read-only, and does not get the socket of Docker. A hole in the kernel is still a way out, so do not run it on a machine whose other contents matter more than that risk.
-
-Rebuild with `docker compose build --pull --no-cache` to take the security fixes of Debian.
+- [`directions/review.md`](../directions/review.md) says what to report.
+- [`config.toml`](config.toml) sets the model and the limits.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 
-From `server/`, with Docker. This reviews a pull request and prints the result without posting it; it needs only the token of the model in `.env`.
+This reviews a pull request and prints the result without posting it. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
 
 ```bash
 docker compose build
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> ja
 ```
 
-Everything it keeps is in the volume `state`: toolchains with the cache of Lake, and a record of each review. The clone of the project is there too, while the review lasts. It can be deleted while the server is stopped. Only one review runs at a time, so stop the server before trying something by hand.
-
-## Setup
-
-### Worker
-
-From `worker/`, after `bun install`, logged in to the Cloudflare account that holds the domain:
-
-1. `bunx wrangler queues create ffl-reviewbot`, then `bunx wrangler queues consumer http add ffl-reviewbot`.
-2. `bun run deploy`.
-3. Set the secrets with `bunx wrangler secret put <name>`: `WEBHOOK_SECRET` and `RESULTS_SECRET`, two different random strings, and `APP_PRIVATE_KEY`, a private key of the App. GitHub hands the key out in a format the Workers runtime does not read, so convert it on the way: `openssl pkcs8 -topk8 -nocrypt -in key.pem | bunx wrangler secret put APP_PRIVATE_KEY`.
-4. In the settings of the App, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Issue comment".
-
-### Server
+## Running it
 
 1. Write `.env` in this directory, readable only by its owner, with one `NAME=value` per line:
    - `CLOUDFLARE_ACCOUNT_ID`, `QUEUE_ID`, and `QUEUE_TOKEN`, an API token with the permission to edit queues;
-   - `RESULTS_SECRET`, as in the worker;
+   - `RESULTS_SECRET`, the same as in the [worker](../worker/README.md);
    - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
-2. `docker compose up -d --build`. It starts again with the machine. `docker compose logs -f` shows what it does.
+2. `docker compose up -d --build`. It starts again with the machine, and `docker compose logs -f` shows what it does.
+
+The volume `state` holds the toolchains, the cache of Lake and a record of each review. It can be deleted while the server is stopped.
+
+## Security
+
+A pull request can contain anything, and Lean runs code while it compiles. So Lean and the model each run in a sandbox of their own:
+
+| part | network | credentials |
+| --- | --- | --- |
+| server | yes | the queue, the handing over, the model |
+| model | yes | its own |
+| Lean on a pull request | none | none |
+
+The model can only read the workspace, and uses Lean through a socket. The server decides what is "checked by Lean", never the model. A pull request that sets out to deceive this check can: the label helps the reader of a change, and proves nothing about it.
+
+The sandboxes are made with `bwrap`. For an ordinary user to make one inside a container, [`compose.yaml`](compose.yaml) turns off the system call filter of Docker and its masking of `/proc`. In return the container has no capabilities, cannot gain privileges, is read-only, and does not get the socket of Docker. A hole in the kernel is still a way out, so do not run it on a machine whose other contents matter more than that risk.
 
 ## Changing it
 
-Merging deploys nothing. After `bun run check` in the directory concerned, deploy the worker with `bun run deploy` in `worker/`, or the server with `docker compose up -d --build` here.
-
-The versions of the Lean tools are fixed in `lean-tools/uv.lock`; renew them with `uv lock --upgrade` there.
+Merging deploys nothing. Run `bun run check`, then `docker compose up -d --build`; add `docker compose build --pull --no-cache` before it to take the security fixes of Debian. The Lean tools are fixed in `lean-tools/uv.lock`; renew them with `uv lock --upgrade` there.
