@@ -1,0 +1,9 @@
+[project]
+name = "lean-tools"
+version = "0"
+description = "The Lean tools offered to the model"
+requires-python = "==3.13.*"
+dependencies = ["lean-lsp-mcp"]
+
+[tool.uv]
+package = false

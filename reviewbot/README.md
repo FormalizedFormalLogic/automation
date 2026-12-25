@@ -62,4 +62,4 @@ python3 -m unittest discover -s reviewbot
 cd reviewbot/worker && npm run check && npm test
 ```
 
-The versions of the Lean tools are fixed in `container/requirements.txt`; renew them with `uv pip compile --universal --python-version 3.13 --generate-hashes --upgrade requirements.in -o requirements.txt` in `container/`.
+The versions of the Lean tools are fixed in `container/uv.lock`; renew them with `uv lock --upgrade` in `container/`.

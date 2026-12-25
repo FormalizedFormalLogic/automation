@@ -8,9 +8,12 @@ ARG WOLFI=cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829
 
 FROM ${WOLFI} AS python
 RUN apk add --no-cache python-3.13 uv
-COPY requirements.txt /tmp/
-RUN uv venv --python /usr/bin/python3.13 /opt/lean-lsp-mcp \
-  && VIRTUAL_ENV=/opt/lean-lsp-mcp uv pip install --no-cache --require-hashes -r /tmp/requirements.txt
+ENV UV_PROJECT_ENVIRONMENT=/opt/lean-lsp-mcp \
+  UV_PYTHON_DOWNLOADS=never \
+  UV_COMPILE_BYTECODE=1
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-cache
 
 FROM ${WOLFI}
 # `lake` calls curl and git, and the tools of lean-lsp-mcp call ripgrep.

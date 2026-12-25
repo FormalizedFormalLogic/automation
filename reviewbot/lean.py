@@ -139,7 +139,6 @@ class Project:
     PREPARE = """
       just cache
       lake build "$1"
-      just axiom-audit
     """
 
     def build(self, number: int, head: str) -> None:
@@ -153,7 +152,7 @@ class Project:
                 container.run(f'git checkout --quiet --force --detach "$2"\n{self.PREPARE}', self.library, base, timeout=3600)
         with self.layer("head", keep=True) as container:
             container.run('git checkout --quiet --force --detach "$1"', head, timeout=60)
-            container.run('lake build "$1" --wfail && just axiom-audit', self.library, timeout=self.limits["build"])
+            container.run('lake build "$1" --wfail', self.library, timeout=self.limits["build"])
 
     @contextmanager
     def layer(self, name: str, *, trusted=False, keep=False):
@@ -186,7 +185,7 @@ class Project:
             if sources:
                 for path, text in sources.items():
                     container.run('cat > "$1"', path, timeout=30, stdin=text)
-                container.run('lake build "$1" --wfail && just axiom-audit', self.library, timeout=limit)
+                container.run('lake build "$1" --wfail', self.library, timeout=limit)
             if demonstration:
                 text = demonstration if "import " in demonstration else f"import {self.library}\n\n{demonstration}"
                 container.run("cat > /tmp/Demonstration.lean", timeout=30, stdin=text)

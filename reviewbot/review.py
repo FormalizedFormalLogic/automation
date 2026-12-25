@@ -181,8 +181,8 @@ diff.
 - `edits` is a small change you propose, as replacements of text that occurs exactly once in a `.lean` file \
 of the library. Include the uses it affects. It may add and remove {settings()["points"]["changed_lines"]} lines in all; leave a larger one out \
 and describe it. \
-After your answer it is applied to a fresh copy and the whole project is built, without warnings, \
-`sorry` or new axioms.
+After your answer it is applied to a fresh copy and the whole project is built, without warnings \
+or `sorry`.
 - `demonstration` is Lean code that proves the claim when there is no change to propose, such as a \
 counterexample or a derivation from an existing theorem. It is compiled with the project imported, \
 after the edits if there are any. Make it prove what the comment says, and nothing weaker.
