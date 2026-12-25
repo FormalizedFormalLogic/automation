@@ -1,0 +1,16 @@
+{
+  "name": "ffl-reviewbot-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@octokit/app": "16.1.5",
+    "@octokit/webhooks-methods": "6.0.0"
+  },
+  "devDependencies": {
+    "@octokit/rest": "22.0.1",
+    "wrangler": "4.177.0"
+  }
+}

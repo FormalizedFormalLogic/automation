@@ -2,13 +2,13 @@
 
 What answers `@ffl-automaton review`.
 
-1. The **worker** ([`src/worker/`](src/worker)), at `automaton.formalizedformallogic.org`, receives the comment, checks that its author has write access, and puts a request in a queue.
-2. The **server** ([`src/server/`](src/server)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
+1. The **worker** ([`../worker/`](../worker)), at `automaton.formalizedformallogic.org`, receives the comment, checks that its author has write access, and puts a request in a queue.
+2. The **server** ([`src/`](src)), in a container on a machine of ours, takes requests from the queue one at a time. It builds the pull request, asks a model for points, builds every change the model proposes, and hands the result back.
 3. The worker posts it under the name of the App. It always posts a comment, never an approval or a request for changes.
 
-The two share only the messages between them, in [`src/protocol.ts`](src/protocol.ts).
+The two share only the messages between them, in [`protocol.ts`](../protocol.ts).
 
-What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`wrangler.toml`](wrangler.toml). The review itself is a library, [`src/server/review.ts`](src/server/review.ts), that knows nothing of the queue or the worker.
+What the model is told is in [`directions/review.md`](../directions/review.md), which model it is and what it may use in [`config.toml`](config.toml), and which projects are listened to in [`worker/wrangler.toml`](../worker/wrangler.toml). The review itself is a library, [`src/review.ts`](src/review.ts), that knows nothing of the queue or the worker.
 
 ## Who can do what
 
@@ -29,7 +29,7 @@ Rebuild with `docker compose build --pull --no-cache` to take the security fixes
 
 ## Trying it
 
-From this directory, with Docker. This reviews a pull request and prints the result without posting it; it needs only the token of the model in `.env`. The first run for a project takes several minutes and some 12 GB.
+From `server/`, with Docker. This reviews a pull request and prints the result without posting it; it needs only the token of the model in `.env`. The first run for a project takes several minutes and some 12 GB.
 
 ```bash
 docker compose build
@@ -42,7 +42,7 @@ Everything it keeps is in the volume `state`: built projects, toolchains, and a 
 
 ### Worker
 
-After `bun install`, logged in to the Cloudflare account that holds the domain:
+From `worker/`, after `bun install`, logged in to the Cloudflare account that holds the domain:
 
 1. `bunx wrangler queues create ffl-reviewbot`, then `bunx wrangler queues consumer http add ffl-reviewbot`.
 2. `bun run deploy`.
@@ -59,6 +59,6 @@ After `bun install`, logged in to the Cloudflare account that holds the domain:
 
 ## Changing it
 
-Merging deploys nothing. After `bun run check` and `bun test`, deploy the worker with `bun run deploy`, or the server with `docker compose up -d --build`.
+Merging deploys nothing. After `bun run check` and `bun run test` at the root of the repository, deploy the worker with `bun run deploy` in `worker/`, or the server with `docker compose up -d --build` here.
 
 The versions of the Lean tools are fixed in `lean-tools/uv.lock`; renew them with `uv lock --upgrade` there.

@@ -13,7 +13,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/lean-tools \
   UV_PYTHON_DOWNLOADS=never \
   UV_COMPILE_BYTECODE=1
 WORKDIR /build
-COPY reviewbot/lean-tools/ ./
+COPY server/lean-tools/ ./
 RUN uv sync --locked --no-cache
 
 FROM debian:trixie-slim AS elan
@@ -36,11 +36,14 @@ RUN curl -fsSL -o /tmp/install.sh https://claude.ai/install.sh \
 
 FROM oven/bun:1.5.0-slim AS server
 WORKDIR /build
-COPY reviewbot/package.json reviewbot/bun.lock ./
+COPY package.json bun.lock ./
+COPY worker/package.json ./worker/
+COPY server/package.json ./server/
 RUN bun install --frozen-lockfile --production --ignore-scripts
-COPY reviewbot/config.toml ./
-COPY reviewbot/src/protocol.ts ./src/
-COPY reviewbot/src/server ./src/server
+COPY protocol.ts ./
+COPY server/config.toml ./server/
+COPY server/src ./server/src
+WORKDIR /build/server
 RUN bun run build
 
 FROM debian:trixie-slim
@@ -60,7 +63,7 @@ RUN apt-get update \
   && install -d -o 65532 -g 65532 /state
 COPY --from=lean-tools /opt/lean-tools /opt/lean-tools
 COPY --from=elan /elan/ /usr/local/bin/
-COPY --from=server /build/dist/ /usr/local/bin/
+COPY --from=server /build/server/dist/ /usr/local/bin/
 COPY --from=claude /claude /usr/local/bin/
 COPY AGENTS.md /app/
 COPY directions /app/directions

@@ -1,0 +1,18 @@
+{
+  "name": "automation",
+  "private": true,
+  "type": "module",
+  "workspaces": ["worker", "server"],
+  "scripts": {
+    "check": "tsc",
+    "test": "bun test worker server"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261223.1",
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
+  }
+}

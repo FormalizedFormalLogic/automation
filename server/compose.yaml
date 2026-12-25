@@ -4,7 +4,7 @@ services:
   server:
     build:
       context: ..
-      dockerfile: reviewbot/Dockerfile
+      dockerfile: server/Dockerfile
     image: ffl-reviewbot
     init: true
     restart: unless-stopped

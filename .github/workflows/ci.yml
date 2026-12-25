@@ -18,9 +18,6 @@ jobs:
   reviewbot:
     name: Test the review bot
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: reviewbot
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -28,14 +25,14 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
-      - run: bun test
-      - run: bun run build
+      - run: bun run test
+      - run: bun run --filter ffl-reviewbot-server build
   dockerfile:
     name: Lint the Dockerfile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker run --rm -i hadolint/hadolint:v2.17.0 < reviewbot/Dockerfile
+      - run: docker run --rm -i hadolint/hadolint:v2.17.0 < server/Dockerfile
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { FORBIDDEN, LeanError } from "../../src/server/lean.ts";
-import type { Finding } from "../../src/server/prompts.ts";
-import { apply, select, settle, type Tools } from "../../src/server/review.ts";
+import { FORBIDDEN, LeanError } from "../src/lean.ts";
+import type { Finding } from "../src/prompts.ts";
+import { apply, select, settle, type Tools } from "../src/review.ts";
 
 const finding = (changes: Partial<Finding> = {}): Finding => ({
   kind: "needed",
