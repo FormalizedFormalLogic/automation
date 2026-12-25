@@ -36,7 +36,8 @@ export interface Env {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method !== "POST") return new Response("ffl-automaton\n");
+    // Somebody with a browser.
+    if (request.method !== "POST") return Response.redirect("https://github.com/FormalizedFormalLogic/automation", 302);
     const results = new URL(request.url).pathname === "/results";
     const payload = await request.text();
     const secret = results ? env.RESULTS_SECRET : env.WEBHOOK_SECRET;
