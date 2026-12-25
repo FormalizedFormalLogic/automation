@@ -14,10 +14,11 @@ import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
 
-// What is said to the worker and heard from it is described in the README.
+/** What the worker puts in the queue, as JSON. */
 const Request = z.object({ repository: z.string(), pr: z.int().positive(), language: Language });
 type Request = z.infer<typeof Request>;
 
+/** What the worker takes at `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
   pr: number;
