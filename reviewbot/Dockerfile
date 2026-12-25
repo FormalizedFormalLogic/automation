@@ -31,11 +31,7 @@ COPY reviewbot/package.json reviewbot/bun.lock ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY reviewbot/config.toml ./
 COPY reviewbot/src ./src
-# The package of Claude is a wrapper around one native program, which is all that is needed. It comes
-# for two C libraries, and Debian has glibc.
-RUN bun run build \
-  && rm -rf node_modules/@anthropic-ai/*-musl \
-  && install -m 755 node_modules/@anthropic-ai/claude-code-linux-*/claude dist/claude
+RUN bun run build
 
 FROM debian:trixie-slim
 # `lake` calls curl and git, the Lean tools call ripgrep, and the language server needs a time zone.
@@ -55,6 +51,9 @@ RUN apt-get update \
 COPY --from=lean-tools /opt/lean-tools /opt/lean-tools
 COPY --from=elan /elan/ /usr/local/bin/
 COPY --from=server /build/dist/ /usr/local/bin/
+# The package of Claude is a wrapper around one native program, which is all that is needed. Debian
+# has glibc, so not the one for musl.
+COPY --from=server /build/node_modules/@anthropic-ai/claude-code-linux-x64/claude /usr/local/bin/
 COPY AGENTS.md /app/
 COPY directions /app/directions
 VOLUME /state
