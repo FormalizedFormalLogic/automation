@@ -64,7 +64,7 @@ jobs:
 
 ## Review
 
-Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. It is in English, or in Japanese with `@ffl-automaton review ja`. Everything behind it is in [`reviewbot/`](reviewbot): the [worker](reviewbot/worker/README.md) receives the comment and starts [`review.yml`](.github/workflows/review.yml), and [`config.toml`](reviewbot/config.toml) says which model is used.
+Commenting `@ffl-automaton review` on a pull request starts an automated review, for those with write access. It is in English, or in Japanese with `@ffl-automaton review ja`. What it proposes is built with Lean first. How it works and how it is set up is in [`reviewbot/`](reviewbot/README.md).
 
 ## License
 

@@ -63,7 +63,22 @@ Try to refute each point as its author would. Look again at the line, the use, a
 - the fix you suggest would not compile as far as you can tell, or would change a statement that is right;
 - it holds only under a reading of the code that a neighbouring definition or comment excludes.
 
-You cannot run Lean here. When a suggestion depends on a proof going through, say that it is untested, in a word, instead of asserting it.
+### Check with Lean
+
+A claim that Lean can decide is not made on trust. **Propose the change itself, or a demonstration, and it is built before anything is posted**; what fails and cannot be repaired is dropped.
+
+| the point | what shows it |
+| --- | --- |
+| a declaration is not needed | the change that removes it and adapts its uses |
+| it exists already | the change that replaces it, or its statement derived from the existing declaration |
+| a hypothesis is not used | the change of the statement, with its proof and its uses |
+| a proof can be shorter | the new proof |
+| a definition is wrong at some case | a proof of what the definition gives there |
+
+- **A demonstration proves what the comment says**, and nothing weaker. That something compiles is not evidence for a different claim.
+- **Whether a definition means what it should, or a lemma is worth keeping, is not for Lean to decide.** Such a point is a question. It rests on evidence that can be looked up, and does not claim that an alternative would work.
+- **Do not turn a claim into a question because it could not be shown.** If the check fails, first suspect the claim.
+- If Lean is not available for a review, every point is a question.
 
 An empty review is a good result. Do not fill it up.
 
@@ -76,8 +91,8 @@ An empty review is a good result. Do not fill it up.
 
 | avoid | prefer |
 | --- | --- |
-| "Consider whether this lemma could potentially be simplified or removed for clarity." | "Is `length_aux` needed? Its only use is in `length_reverse`, where `simp` with `length_append` looks sufficient (untested)." |
+| "Consider whether this lemma could potentially be simplified or removed for clarity." | "Is `length_aux` needed? Its only use is in `length_reverse`, where `simp [length_append]` is sufficient." |
 | "The definition may not handle edge cases." | "For the empty set `IsBoundedBy s n` holds with every `n`, so `bound_unique` cannot be true as stated. Was `s.Nonempty` intended?" |
 | "Mathlib probably has this." | "This is `Nat.le_antisymm` with the arguments swapped." |
 
-- **Give a replacement only when it is complete** and covers exactly the anchored lines, since it can be applied with one click. Otherwise describe it.
+- **Do not repeat the change in the text.** It is shown below the comment, with the statements it alters. Say why it is better.

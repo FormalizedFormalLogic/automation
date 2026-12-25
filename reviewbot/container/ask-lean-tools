@@ -1,0 +1,33 @@
+#!/opt/lean-lsp-mcp/bin/python
+"""Have the Lean tools run something through the socket, or fail."""
+
+import json
+import socket
+import time
+
+for _ in range(50):
+    try:
+        connection = socket.socket(socket.AF_UNIX)
+        connection.connect("/socket/lean")
+        break
+    except OSError:
+        time.sleep(0.1)
+connection.settimeout(60)
+answers = connection.makefile()
+
+
+def send(method, params, id=None):
+    message = {"jsonrpc": "2.0", "method": method, "params": params} | ({"id": id} if id else {})
+    connection.sendall(json.dumps(message).encode() + b"\n")
+    while id:
+        answer = json.loads(answers.readline())
+        if answer.get("id") == id:
+            return answer["result"]
+
+
+client = {"name": "ask-lean-tools", "version": "1"}
+send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}, 1)
+send("notifications/initialized", {})
+result = send("tools/call", {"name": "lean_run_code", "arguments": {"code": "#eval 6 * 7"}}, 2)
+if result.get("isError") or "42" not in json.dumps(result):
+    raise SystemExit(f"the Lean tools do not work: {result}")

@@ -30,6 +30,12 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+  dockerfile:
+    name: Lint the Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -i hadolint/hadolint:v2.17.0 < reviewbot/container/Dockerfile
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest

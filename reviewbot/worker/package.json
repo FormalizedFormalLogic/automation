@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@octokit/app": "16.1.5",
-    "@octokit/rest": "22.0.1"
+    "@octokit/rest": "22.0.1",
+    "@octokit/webhooks-methods": "6.0.0"
   }
 }

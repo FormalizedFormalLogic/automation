@@ -1,28 +1,48 @@
-// Receives the webhooks of the GitHub App and starts the workflow that does the work. It decides
-// who may ask for what, and nothing else: no model and no code of a pull request runs here.
+// The side of the review that GitHub sees. It takes the webhooks of the App, decides who may ask for
+// what, and puts requests in a queue. A machine elsewhere works through them and hands the results
+// back, and they are posted from here, so that the machine never holds a key to GitHub.
 
 import { App } from "@octokit/app";
+import { verify } from "@octokit/webhooks-methods";
 import { Octokit } from "@octokit/rest";
 
 export interface Env {
   OWNER: string;
-  AUTOMATION: string;
   REPOSITORIES: string[];
   APP_ID: string;
   APP_PRIVATE_KEY: string;
   WEBHOOK_SECRET: string;
+  RESULTS_SECRET: string;
+  REQUESTS: Queue<string>;
+}
+
+interface Result {
+  repository: string;
+  pr: number;
+  review?: {
+    commit_id: string;
+    body: string;
+    comments: { path: string; line: number; side: "RIGHT"; start_line?: number; start_side?: "RIGHT"; body: string }[];
+  };
+  failure?: string;
 }
 
 export default {
   async fetch(request, env): Promise<Response> {
     if (request.method !== "POST") return new Response("ffl-automaton\n");
-    const app = createApp(env);
+    const results = new URL(request.url).pathname === "/results";
     const payload = await request.text();
-    const signature = request.headers.get("X-Hub-Signature-256") ?? "";
-    if (!signature || !(await app.webhooks.verify(payload, signature))) {
+    const secret = results ? env.RESULTS_SECRET : env.WEBHOOK_SECRET;
+    const signature = request.headers.get(results ? "X-Signature-256" : "X-Hub-Signature-256") ?? "";
+    if (!signature || !(await verify(secret, payload, signature))) {
       return new Response("bad signature\n", { status: 401 });
     }
+    const app = createApp(env);
     try {
+      if (results) {
+        await post(app, JSON.parse(payload), env);
+        return Response.json({});
+      }
       await app.webhooks.receive({
         id: request.headers.get("X-GitHub-Delivery") ?? "",
         name: request.headers.get("X-GitHub-Event") as "issue_comment",
@@ -37,20 +57,41 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-function createApp(env: Env) {
+// A client that can do no more than comment on the pull requests of one repository.
+async function client(app: App, installationId: number, repository: string) {
+  const options = {
+    type: "installation",
+    installationId,
+    repositoryNames: [repository],
+    permissions: { pull_requests: "write" },
+  };
+  const { token } = (await app.octokit.auth(options)) as { token: string };
+  return new Octokit({ auth: token });
+}
+
+async function post(app: App, result: Result, env: Env) {
+  if (!env.REPOSITORIES.includes(result.repository)) throw new Error("not one of our repositories");
+  const target = { owner: env.OWNER, repo: result.repository };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo);
+  if (result.review) {
+    const { commit_id, body, comments } = result.review;
+    // Never a verdict, whatever was handed over.
+    const review = { ...target, pull_number: result.pr, event: "COMMENT", commit_id, body, comments } as const;
+    await github.rest.pulls.createReview(review);
+  } else {
+    const body = `The review could not be done: ${result.failure ?? "no reason was given"}.`;
+    await github.rest.issues.createComment({ ...target, issue_number: result.pr, body });
+  }
+}
+
+function createApp(env: Env): App {
   const app = new App({
     appId: env.APP_ID,
     privateKey: env.APP_PRIVATE_KEY,
     webhooks: { secret: env.WEBHOOK_SECRET },
     Octokit,
   });
-
-  // A client that can do no more than the request at hand needs.
-  async function client(installationId: number, repository: string, permissions: Record<string, string>) {
-    const options = { type: "installation", installationId, repositoryNames: [repository], permissions };
-    const { token } = (await app.octokit.auth(options)) as { token: string };
-    return new Octokit({ auth: token });
-  }
 
   app.webhooks.on("issue_comment.created", async ({ payload }) => {
     const { repository, issue, comment, installation } = payload;
@@ -62,20 +103,16 @@ function createApp(env: Env) {
     if (!asked) return;
 
     const target = { owner: env.OWNER, repo: repository.name };
-    const github = await client(installation.id, target.repo, { pull_requests: "write" });
+    const github = await client(app, installation.id, target.repo);
     const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
       ...target,
       username: comment.user.login,
     });
     if (data.permission !== "admin" && data.permission !== "write") return;
 
-    const dispatcher = await client(installation.id, env.AUTOMATION, { contents: "write" });
-    await dispatcher.rest.repos.createDispatchEvent({
-      owner: env.OWNER,
-      repo: env.AUTOMATION,
-      event_type: asked.name,
-      client_payload: { repository: target.repo, pr: issue.number, language: asked.language },
-    });
+    const wanted = { repository: target.repo, pr: issue.number, language: asked.language };
+    // As text, since a queue read over HTTP delivers JSON encoded in base64.
+    await env.REQUESTS.send(JSON.stringify(wanted), { contentType: "text" });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
 

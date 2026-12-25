@@ -1,0 +1,4 @@
+#!/bin/sh
+# The Lean tools for the model, without those that search on the network or build the project.
+exec lean-lsp-mcp --lean-project-path /work --disable-tools \
+  lean_build,lean_leansearch,lean_loogle,lean_leanfinder,lean_state_search,lean_hammer_premise

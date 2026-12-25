@@ -8,12 +8,16 @@ preview_urls = false
 pattern = "automaton.formalizedformallogic.org"
 custom_domain = true
 
+# Read over HTTP by the machine that does the reviews.
+[[queues.producers]]
+queue = "ffl-reviewbot"
+binding = "REQUESTS"
+
 [observability]
 enabled = true
 
 [vars]
 OWNER = "FormalizedFormalLogic"
-AUTOMATION = "automation"
 APP_ID = "4889477"
 # The projects where the commands work.
 REPOSITORIES = ["AlphaCentauri"]
