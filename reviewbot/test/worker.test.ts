@@ -1,7 +1,7 @@
+import { afterEach, spyOn, test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync } from "node:crypto";
-import { afterEach, test } from "node:test";
-import worker, { command } from "../src/index.ts";
+import worker, { command } from "../src/worker.ts";
 
 const queued: object[] = [];
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -31,7 +31,7 @@ const payload = (changes = {}) => ({
 
 function fakeGitHub(permission: string, status = 200) {
   const calls: { call: string; body: any }[] = [];
-  globalThis.fetch = async (url: any, { method, body }: any) => {
+  globalThis.fetch = (async (url: any, { method, body }: any) => {
     const path = String(url).replace("https://api.github.com", "");
     calls.push({ call: `${method} ${path}`, body: body && JSON.parse(body) });
     if (path.endsWith("/access_tokens")) {
@@ -41,7 +41,7 @@ function fakeGitHub(permission: string, status = 200) {
     if (path.endsWith("/permission")) return Response.json({ permission });
     if (path.endsWith("/installation")) return Response.json({ id: 7 });
     return Response.json({}, { status });
-  };
+  }) as any;
   return calls;
 }
 
@@ -85,8 +85,8 @@ test("does nothing for a reader", async () => {
   assert.deepEqual(queued, []);
 });
 
-test("reports a failure to GitHub", async (context) => {
-  context.mock.method(console, "error", () => {});
+test("reports a failure to GitHub", async () => {
+  spyOn(console, "error").mockImplementation(() => {});
   fakeGitHub("write", 422);
   assert.equal((await deliver(payload())).status, 500);
 });
@@ -103,22 +103,22 @@ test("refuses a wrong or missing signature", async () => {
 test("posts a result, and never as a verdict", async () => {
   const calls = fakeGitHub("write");
   const review = { commit_id: "abc", body: "text", comments: [], event: "APPROVE" };
-  assert.equal((await handOver({ repository: "Lib", pr: 3, review })).status, 200);
+  assert.equal((await handOver({ repository: "Lib", pr: 3, outcome: { review } })).status, 200);
   const posted = calls.find(({ call }) => call === "POST /repos/Org/Lib/pulls/3/reviews");
   assert.deepEqual(posted?.body, { ...review, event: "COMMENT" });
 });
 
 test("says why a review could not be done", async () => {
   const calls = fakeGitHub("write");
-  assert.equal((await handOver({ repository: "Lib", pr: 3, failure: "the diff is too large" })).status, 200);
+  assert.equal((await handOver({ repository: "Lib", pr: 3, outcome: { failure: "the diff is too large" } })).status, 200);
   const posted = calls.find(({ call }) => call === "POST /repos/Org/Lib/issues/3/comments");
   assert.match(posted?.body.body, /the diff is too large/);
 });
 
-test("posts nowhere else", async (context) => {
-  context.mock.method(console, "error", () => {});
+test("posts nowhere else", async () => {
+  spyOn(console, "error").mockImplementation(() => {});
   const calls = fakeGitHub("write");
-  assert.equal((await handOver({ repository: "Other", pr: 3, failure: "x" })).status, 500);
+  assert.equal((await handOver({ repository: "Other", pr: 3, outcome: { failure: "x" } })).status, 500);
   assert.equal(calls.length, 0);
 });
 

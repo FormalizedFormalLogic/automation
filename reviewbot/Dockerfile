@@ -1,0 +1,63 @@
+# The review server, with everything it runs: Lean, the Lean tools and the command line of the model.
+# Build it from the root of the repository, whose directions it carries.
+# hadolint global ignore=DL3008
+
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
+
+FROM debian:trixie-slim AS lean-tools
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=uv /uv /usr/local/bin/
+ENV UV_PROJECT_ENVIRONMENT=/opt/lean-tools \
+  UV_PYTHON_DOWNLOADS=never \
+  UV_COMPILE_BYTECODE=1
+WORKDIR /build
+COPY reviewbot/lean-tools/ ./
+RUN uv sync --locked --no-cache
+
+FROM debian:trixie-slim AS elan
+ADD https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-unknown-linux-gnu.tar.gz /tmp/
+# The installer is elan itself, which acts as the program it is called as.
+RUN mkdir /elan \
+  && tar -xzf /tmp/elan-*.tar.gz -C /tmp \
+  && install -m 755 /tmp/elan-init /elan/elan \
+  && ln -s elan /elan/lake \
+  && ln -s elan /elan/lean
+
+FROM oven/bun:1.5.0-slim AS server
+WORKDIR /build
+COPY reviewbot/package.json reviewbot/bun.lock ./
+RUN bun install --frozen-lockfile --production --ignore-scripts
+COPY reviewbot/config.toml ./
+COPY reviewbot/src ./src
+# The package of Claude is a wrapper around one native program, which is all that is needed. It comes
+# for two C libraries, and Debian has glibc.
+RUN bun run build \
+  && rm -rf node_modules/@anthropic-ai/*-musl \
+  && install -m 755 node_modules/@anthropic-ai/claude-code-linux-*/claude dist/claude
+
+FROM debian:trixie-slim
+# `lake` calls curl and git, the Lean tools call ripgrep, and the language server needs a time zone.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bubblewrap \
+    ca-certificates \
+    curl \
+    git \
+    just \
+    python3 \
+    ripgrep \
+    socat \
+    tzdata \
+  && rm -rf /var/lib/apt/lists/* \
+  && install -d -o 65532 -g 65532 /state
+COPY --from=lean-tools /opt/lean-tools /opt/lean-tools
+COPY --from=elan /elan/ /usr/local/bin/
+COPY --from=server /build/dist/ /usr/local/bin/
+COPY AGENTS.md /app/
+COPY directions /app/directions
+VOLUME /state
+WORKDIR /app
+USER 65532:65532
+ENTRYPOINT ["ffl-reviewbot"]

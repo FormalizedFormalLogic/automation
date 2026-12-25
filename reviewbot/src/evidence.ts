@@ -1,0 +1,73 @@
+// What the model is given to read.
+
+import { cp, mkdir, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { Octokit } from "@octokit/rest";
+import { git, type Project } from "./lean.ts";
+import { ROOT } from "./prompts.ts";
+import { run } from "./sandbox.ts";
+import settings from "./settings.ts";
+
+/** The review cannot be done, for a reason worth telling whoever asked. */
+export class Refused extends Error {}
+
+// Everything read is public; a token only raises the limit on requests.
+const github = new Octokit({ auth: process.env.GH_TOKEN });
+
+export async function pullRequest(repo: string, pr: number) {
+  const [owner, name] = repo.split("/") as [string, string];
+  const target = { owner, repo: name };
+  const [{ data: pull }, general, inline] = await Promise.all([
+    github.rest.pulls.get({ ...target, pull_number: pr }),
+    github.paginate(github.rest.issues.listComments, { ...target, issue_number: pr, per_page: 100 }),
+    github.paginate(github.rest.pulls.listReviewComments, { ...target, pull_number: pr, per_page: 100 }),
+  ]);
+  const discussion = [
+    ...general.map((c) => ({ author: c.user?.login, text: c.body })),
+    ...inline.map((c) => ({ author: c.user?.login, file: c.path, line: c.line, text: c.body })),
+  ];
+  return { head: pull.head.sha, evidence: { title: pull.title, description: pull.body, discussion } };
+}
+
+/** Links become plain files, and what a model would take for its own configuration goes. */
+const PLAIN = ["-c", "core.symlinks=false", "-c", "advice.detachedHead=false"];
+
+async function dropConfiguration(directory: string): Promise<void> {
+  const names = ["CLAUDE.md", "CLAUDE.local.md", ".claude", ".codex", ".git"];
+  const either = names.flatMap((name, i) => [...(i ? ["-o"] : []), "-name", name]);
+  await run(["find", directory, "(", ...either, ")", "-prune", "-exec", "rm", "-rf", "{}", "+"], { timeout: 60 });
+}
+
+/** Lay out the workspace, and return the diff. */
+export async function collect(
+  project: Project,
+  { base, head, evidence }: { base: string; head: string; evidence: object },
+  workspace: string,
+): Promise<string> {
+  const diff = await project.git("-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-color", base, head);
+  if (diff.length > settings.max_diff_bytes) throw new Refused("the diff is too large; split the pull request");
+  await Bun.write(join(workspace, "diff.patch"), `${diff}\n`);
+  await Bun.write(join(workspace, "pull-request.json"), JSON.stringify(evidence, null, 1));
+  for (const [name, commit] of [["base", base], ["head", head]] as const) {
+    const tree = join(workspace, name);
+    await mkdir(tree, { recursive: true });
+    const index = { GIT_INDEX_FILE: `${tree}.index` };
+    await git(["-C", project.main, ...PLAIN, `--work-tree=${tree}`, "checkout", commit, "--", "."], index);
+    await dropConfiguration(tree);
+  }
+  await cp(join(ROOT, "directions"), join(workspace, "directions"), { recursive: true });
+  await cp(join(ROOT, "AGENTS.md"), join(workspace, "directions/AGENTS.md"));
+  // The packages are those of main, which may be a little ahead: good enough to search in.
+  await mkdir(join(workspace, "deps"));
+  const present = new Set([project.library, ...(await readdir(join(project.main, ".lake/packages")))]);
+  const missing = settings.siblings.filter((name) => !present.has(name));
+  await Promise.all(
+    missing.map(async (name) => {
+      const target = join(workspace, "siblings", name);
+      const url = `https://github.com/${settings.owner}/${name}`;
+      await git([...PLAIN, "clone", "--quiet", "--depth=1", "-c", "core.symlinks=false", url, target]);
+      await dropConfiguration(target);
+    }),
+  );
+  return diff;
+}

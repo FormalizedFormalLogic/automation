@@ -15,27 +15,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m unittest discover -s scripts -v
-      - run: python3 -m unittest discover -s reviewbot -v
-  worker:
-    name: Test the worker
+  reviewbot:
+    name: Test the review bot
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: reviewbot/worker
+        working-directory: reviewbot
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run check
+      - run: bun test
+      - run: bun run build
   dockerfile:
     name: Lint the Dockerfile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker run --rm -i hadolint/hadolint:v2.17.0 < reviewbot/container/Dockerfile
+      - run: docker run --rm -i hadolint/hadolint:v2.17.0 < reviewbot/Dockerfile
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest

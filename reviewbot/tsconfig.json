@@ -1,15 +1,16 @@
 {
   "compilerOptions": {
-    "target": "es2024",
-    "lib": ["es2024"],
-    "module": "esnext",
+    "target": "esnext",
+    "lib": ["esnext"],
+    "module": "preserve",
     "moduleResolution": "bundler",
-    "types": ["@cloudflare/workers-types"],
+    "allowImportingTsExtensions": true,
+    "types": ["bun"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

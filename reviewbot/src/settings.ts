@@ -1,0 +1,13 @@
+import settings from "../config.toml";
+import type { Model } from "./models.ts";
+
+export default settings as {
+  worker: string;
+  owner: string;
+  models: string[];
+  max_diff_bytes: number;
+  siblings: string[];
+  points: { total: number; unchecked: number; repairs: number; changed_lines: number };
+  limits: { build: number; check: number; model: number; job: number };
+  model: Record<string, Model>;
+};

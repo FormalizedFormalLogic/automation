@@ -1,0 +1,8 @@
+*
+!AGENTS.md
+!directions
+!reviewbot/bun.lock
+!reviewbot/config.toml
+!reviewbot/lean-tools
+!reviewbot/package.json
+!reviewbot/src
