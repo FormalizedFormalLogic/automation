@@ -52,14 +52,14 @@ export async function collect(
     const tree = join(workspace, name);
     await mkdir(tree, { recursive: true });
     const index = { GIT_INDEX_FILE: `${tree}.index` };
-    await git(["-C", project.main, ...PLAIN, `--work-tree=${tree}`, "checkout", commit, "--", "."], index);
+    await git(["-C", project.path, ...PLAIN, `--work-tree=${tree}`, "checkout", commit, "--", "."], index);
     await dropConfiguration(tree);
   }
   await cp(join(ROOT, "directions"), join(workspace, "directions"), { recursive: true });
   await cp(join(ROOT, "AGENTS.md"), join(workspace, "directions/AGENTS.md"));
-  // The packages are those of main, which may be a little ahead: good enough to search in.
+  // The dependencies are mounted here.
   await mkdir(join(workspace, "deps"));
-  const present = new Set([project.library, ...(await readdir(join(project.main, ".lake/packages")))]);
+  const present = new Set([project.library, ...(await readdir(join(project.path, ".lake/packages")))]);
   const missing = settings.siblings.filter((name) => !present.has(name));
   await Promise.all(
     missing.map(async (name) => {

@@ -1,17 +1,14 @@
 // Lean on a pull request.
 //
-// A project is kept built at the tip of its main branch. A pull request is built in layers on top of
-// it, each a copy-on-write view of the one below:
-//
-//   main  <-  the commit the pull request starts from  <-  its head  <-  one candidate change
-//
-// The first two hold code that is already on main and may use the network, to fetch dependencies and
-// caches. Everything above holds code anybody may have written, which Lean runs while it compiles: it
-// gets no network, no credentials and no way to write outside its own layer.
+// Each review clones the project and prepares it at the commit the pull request starts from. That
+// code is already on main, so it may use the network, to fetch dependencies and caches. From then on
+// the clone holds code anybody may have written, which Lean runs while it compiles: it gets no
+// network and no credentials. Candidate changes and the Lean tools work on a throwaway view of the
+// clone, so they start from the same state every time.
 
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
@@ -32,8 +29,6 @@ const LEAN_TOOLS =
   "exec lean-lsp-mcp --lean-project-path /work --disable-tools " +
   "lean_build,lean_leansearch,lean_loogle,lean_leanfinder,lean_state_search,lean_hammer_premise";
 
-const PREPARE = 'just cache\nlake build "$1"';
-
 function shorten(output: string): string {
   const noise = ["trace: ", "✔ ", "ℹ "];
   const lines = output.split("\n").filter((line) => !noise.some((mark) => line.startsWith(mark)));
@@ -47,66 +42,137 @@ export async function git(args: string[], env: Record<string, string> = {}): Pro
 }
 
 export async function remove(path: string): Promise<void> {
-  // An overlay leaves directories behind that not even their owner may read.
+  // The code of a pull request may have made directories that not even their owner can enter.
   await run(["chmod", "-R", "u+rwX", path], { timeout: 600 });
   await run(["rm", "-rf", path], { timeout: 600 });
 }
 
+/** The clone of a project for one review. */
+export class Project {
+  readonly library: string;
+  readonly path: string;
+  private readonly elan: string;
+  private readonly repo: string;
+  private readonly job: string;
+  private readonly limits: Limits;
+
+  /** Toolchains are kept in `state`; everything else goes to `job` and ends with the review. */
+  constructor(state: string, repo: string, job: string, limits: Limits) {
+    this.library = repo.split("/")[1]!;
+    this.path = join(job, "project");
+    this.elan = join(state, "elan");
+    this.repo = repo;
+    this.job = job;
+    this.limits = limits;
+  }
+
+  /** Not to be used once the pull request has been built, which may have changed what git runs. */
+  async git(...args: string[]): Promise<string> {
+    return (await git(["-C", this.path, ...args])).trim();
+  }
+
+  /** Clone the project and build the commit the pull request starts from, which is returned. */
+  async prepare(pr: number, head: string): Promise<string> {
+    await mkdir(this.job, { recursive: true });
+    await mkdir(this.elan, { recursive: true });
+    await git(["clone", "--quiet", `https://github.com/${this.repo}`, this.path]);
+    await this.git("fetch", "--quiet", "origin", `pull/${pr}/head`);
+    const base = await this.git("merge-base", "origin/HEAD", head);
+    await this.git("checkout", "--quiet", "--detach", base);
+    const place = this.place(["--bind", this.path, "/work"], true);
+    await this.run(place, 'just cache\nlake build "$1"', { timeout: this.limits.build, trusted: true });
+    return base;
+  }
+
+  /** Build the pull request, or throw `LeanError`. */
+  async build(base: string, head: string): Promise<void> {
+    const pins = ["lake-manifest.json", "lean-toolchain", "lakefile.toml", "lakefile.lean"];
+    if (await this.git("diff", "--name-only", base, head, "--", ...pins)) {
+      throw new LeanError("the pull request changes the dependencies");
+    }
+    await this.git("checkout", "--quiet", "--detach", head);
+    const place = this.place(["--bind", this.path, "/work"]);
+    await this.run(place, 'lake build "$1" --wfail', { timeout: this.limits.build });
+  }
+
+  /**
+   * Build the project with the given files replaced, and compile a demonstration against it.
+   * Throws `LeanError` if anything fails.
+   */
+  async check(name: string, sources: Map<string, string>, demonstration: string | null): Promise<void> {
+    const word = demonstration?.match(FORBIDDEN);
+    if (word) throw new LeanError(`the demonstration uses \`${word[0]}\``);
+    const replaced: string[] = [];
+    for (const [path, text] of sources) {
+      const file = join(this.job, name, path);
+      await Bun.write(file, text);
+      replaced.push("--ro-bind", file, `/work/${path}`);
+    }
+    const steps: string[] = [];
+    if (sources.size) steps.push('lake build "$1" --wfail');
+    if (demonstration) steps.push("lake env lean -DwarningAsError=true --stdin");
+    const complete = demonstration?.includes("import ");
+    const stdin = complete ? demonstration! : `import ${this.library}\n\n${demonstration}`;
+    await this.run(this.view(replaced), steps.join("\n"), { timeout: this.limits.check, stdin });
+  }
+
+  /** Offer the Lean tools on a socket, whose directory is given to `use`, for as long as it takes. */
+  async explore<T>(name: string, use: (socket: string) => Promise<T>): Promise<T> {
+    const directory = join(this.job, name);
+    await mkdir(directory, { recursive: true });
+    const place = this.view(["--bind", directory, "/socket"]);
+    const server = Bun.spawn([...place, "socat", "UNIX-LISTEN:/socket/lean,fork", "SYSTEM:$SERVER"], {
+      env: { PATH, HOME: "/tmp", SERVER: LEAN_TOOLS, ...leanEnv(false) },
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    try {
+      // A model does without tools that do not work, and says nothing.
+      await tryTools(join(directory, "lean"));
+      return await use(directory);
+    } finally {
+      server.kill("SIGKILL");
+      await server.exited;
+    }
+  }
+
+  async clean(): Promise<void> {
+    await remove(this.job);
+  }
+
+  /** A sandbox on the clone as it is, in which every change is forgotten at the end. */
+  private view(mounts: string[]): string[] {
+    return this.place(["--overlay-src", this.path, "--tmp-overlay", "/work", ...mounts]);
+  }
+
+  private place(mounts: string[], trusted = false): string[] {
+    const elan = [trusted ? "--bind" : "--ro-bind", this.elan, "/elan"];
+    return sandbox([...elan, ...mounts], "/work", { network: trusted });
+  }
+
+  private async run(
+    place: string[],
+    script: string,
+    { timeout, stdin = "", trusted = false }: { timeout: number; stdin?: string; trusted?: boolean },
+  ): Promise<void> {
+    const command = [...place, "bash", "-euo", "pipefail", "-c", script, "bash", this.library];
+    try {
+      const { code, stdout, stderr } = await run(command, { env: leanEnv(trusted), stdin, timeout });
+      if (code) throw new LeanError(shorten(stdout + stderr));
+    } catch (error) {
+      throw error instanceof TimeoutError ? new LeanError(error.message) : error;
+    }
+  }
+}
+
 function leanEnv(trusted: boolean): Record<string, string> {
-  // Lake's artifact cache is shared by all projects, so only code from main may fill it. What it
-  // holds is copied into the build directory, so that nothing above depends on it.
+  // Lake's artifact cache is kept with the toolchains, so only code from main may fill it. What it
+  // holds is copied into the clone, so that nothing later depends on it.
   return {
     ELAN_HOME: "/elan",
     LAKE_ARTIFACT_CACHE: String(trusted),
     LAKE_RESTORE_ARTIFACTS: "true",
     LAKE_NO_CACHE: "true",
   };
-}
-
-/** A view of a project in a sandbox at /work. */
-class Workplace {
-  private readonly state: string;
-  private readonly mounts: string[];
-  private readonly trusted: boolean;
-
-  constructor(state: string, mounts: string[], trusted: boolean) {
-    this.state = state;
-    this.mounts = mounts;
-    this.trusted = trusted;
-  }
-
-  private sandbox(...mounts: string[]): string[] {
-    const elan = [this.trusted ? "--bind" : "--ro-bind", join(this.state, "elan"), "/elan"];
-    return sandbox([...elan, ...this.mounts, ...mounts], "/work", { network: this.trusted });
-  }
-
-  async run(script: string, args: string[], { timeout, stdin = "" }: { timeout: number; stdin?: string }) {
-    const command = [...this.sandbox(), "bash", "-euo", "pipefail", "-c", script, "bash", ...args];
-    try {
-      const { code, stdout, stderr } = await run(command, { env: leanEnv(this.trusted), stdin, timeout });
-      if (code) throw new LeanError(shorten(stdout + stderr));
-    } catch (error) {
-      throw error instanceof TimeoutError ? new LeanError(error.message) : error;
-    }
-  }
-
-  /** Serve the Lean tools on a socket in the given directory, for as long as `use` takes. */
-  async withTools<T>(directory: string, use: () => Promise<T>): Promise<T> {
-    await mkdir(directory, { recursive: true });
-    const serve = ["socat", "UNIX-LISTEN:/socket/lean,fork", "SYSTEM:$SERVER"];
-    const server = Bun.spawn([...this.sandbox("--bind", directory, "/socket"), ...serve], {
-      env: { PATH, HOME: "/tmp", SERVER: LEAN_TOOLS, ...leanEnv(this.trusted) },
-      stdio: ["ignore", "ignore", "ignore"],
-    });
-    try {
-      // A model does without tools that do not work, and says nothing.
-      await tryTools(join(directory, "lean"));
-      return await use();
-    } finally {
-      server.kill("SIGKILL");
-      await server.exited;
-    }
-  }
 }
 
 async function tryTools(socket: string): Promise<void> {
@@ -121,115 +187,5 @@ async function tryTools(socket: string): Promise<void> {
     throw new LeanError("the Lean tools do not work", { cause: error });
   } finally {
     await client.close();
-  }
-}
-
-/** A project, and one pull request to it with fresh copies on demand. */
-export class Project {
-  readonly library: string;
-  readonly main: string;
-  private readonly state: string;
-  private readonly repo: string;
-  private readonly job: string;
-  private readonly limits: Limits;
-  private lower: string[];
-
-  constructor(state: string, repo: string, job: string, limits: Limits) {
-    this.state = state;
-    this.repo = repo;
-    this.job = job;
-    this.limits = limits;
-    this.library = repo.split("/")[1]!;
-    this.main = join(state, "projects", this.library);
-    this.lower = [this.main];
-  }
-
-  async git(...args: string[]): Promise<string> {
-    return (await git(["-C", this.main, ...args])).trim();
-  }
-
-  /** Bring the warm copy to the tip of main. Nothing else may be using it. */
-  async updateMain(): Promise<void> {
-    if (!existsSync(join(this.main, ".git"))) {
-      await mkdir(dirname(this.main), { recursive: true });
-      await git(["clone", "--quiet", `https://github.com/${this.repo}`, this.main]);
-    }
-    await this.git("fetch", "--quiet", "origin");
-    await this.git("checkout", "--quiet", "--force", "--detach", "origin/HEAD");
-    await mkdir(join(this.state, "elan"), { recursive: true });
-    const tip = await this.git("rev-parse", "HEAD");
-    const done = Bun.file(join(this.main, ".git/reviewbot-built"));
-    if ((await done.exists()) && (await done.text()) === tip) return;
-    const place = new Workplace(this.state, ["--bind", this.main, "/work"], true);
-    await place.run(PREPARE, [this.library], { timeout: 3600 });
-    await done.write(tip);
-  }
-
-  /** Where a pull request starts from. */
-  async fetch(pr: number, head: string): Promise<string> {
-    await this.git("fetch", "--quiet", "origin", `pull/${pr}/head`);
-    return this.git("merge-base", "origin/HEAD", head);
-  }
-
-  /** Build a pull request, or throw `LeanError`. */
-  async build(base: string, head: string): Promise<void> {
-    const pins = ["lake-manifest.json", "lean-toolchain", "lakefile.toml"];
-    if (await this.git("diff", "--name-only", base, head, "--", ...pins)) {
-      throw new LeanError("the pull request changes the dependencies");
-    }
-    const checkout = 'git checkout --quiet --force --detach "$2"\n';
-    if (base !== (await this.git("rev-parse", "HEAD"))) {
-      const layer = await this.layer("base", true);
-      await layer.place.run(checkout + PREPARE, [this.library, base], { timeout: 3600 });
-      this.lower = [layer.files, ...this.lower];
-    }
-    const layer = await this.layer("head");
-    const build = `${checkout}lake build "$1" --wfail`;
-    await layer.place.run(build, [this.library, head], { timeout: this.limits.build });
-    this.lower = [layer.files, ...this.lower];
-  }
-
-  /** A fresh copy of what is built so far. What is written to `files` before use is part of it. */
-  private async layer(name: string, trusted = false) {
-    const path = join(this.job, "layers", name);
-    const files = join(path, "files");
-    const scratch = join(path, "scratch");
-    await mkdir(files, { recursive: true });
-    await mkdir(scratch, { recursive: true });
-    const sources = this.lower.toReversed().flatMap((source) => ["--overlay-src", source]);
-    const mounts = [...sources, "--overlay", files, scratch, "/work"];
-    return { files, place: new Workplace(this.state, mounts, trusted) };
-  }
-
-  /**
-   * Build the project with the given files replaced, and compile a demonstration against it.
-   * Throws `LeanError` if anything fails.
-   */
-  async check(name: string, sources: Map<string, string>, demonstration: string | null): Promise<void> {
-    const word = demonstration?.match(FORBIDDEN);
-    if (word) throw new LeanError(`the demonstration uses \`${word[0]}\``);
-    const { files, place } = await this.layer(name);
-    const timeout = this.limits.check;
-    if (sources.size) {
-      for (const [path, text] of sources) await Bun.write(join(files, path), text);
-      await place.run('lake build "$1" --wfail', [this.library], { timeout });
-    }
-    if (demonstration) {
-      const stdin = demonstration.includes("import ")
-        ? demonstration
-        : `import ${this.library}\n\n${demonstration}`;
-      await place.run("lake env lean -DwarningAsError=true --stdin", [], { timeout, stdin });
-    }
-  }
-
-  /** Offer the Lean tools on a fresh copy, for as long as `use` takes. */
-  async explore<T>(name: string, use: (socket: string) => Promise<T>): Promise<T> {
-    const { place } = await this.layer(name);
-    const socket = join(this.job, name);
-    return place.withTools(socket, () => use(socket));
-  }
-
-  async clean(): Promise<void> {
-    await remove(this.job);
   }
 }

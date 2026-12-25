@@ -29,14 +29,14 @@ Rebuild with `docker compose build --pull --no-cache` to take the security fixes
 
 ## Trying it
 
-From `server/`, with Docker. This reviews a pull request and prints the result without posting it; it needs only the token of the model in `.env`. The first run for a project takes several minutes and some 12 GB.
+From `server/`, with Docker. This reviews a pull request and prints the result without posting it; it needs only the token of the model in `.env`.
 
 ```bash
 docker compose build
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> ja
 ```
 
-Everything it keeps is in the volume `state`: built projects, toolchains, and a record of each review. It can be deleted while the server is stopped. Only one review runs at a time, so stop the server before trying something by hand.
+Everything it keeps is in the volume `state`: toolchains with the cache of Lake, and a record of each review. The clone of the project is there too, while the review lasts. It can be deleted while the server is stopped. Only one review runs at a time, so stop the server before trying something by hand.
 
 ## Setup
 

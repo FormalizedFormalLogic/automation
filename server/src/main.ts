@@ -23,8 +23,8 @@ function setting(name: string): string {
 }
 
 /**
- * The built projects are shared between reviews and must not change under one. The lock is held by
- * the returned process, which ends with this one.
+ * One review at a time: the machine has no room for more, and they share the toolchains. The lock is
+ * held by the returned process, which ends with this one.
  */
 async function lock() {
   const holder = Bun.spawn(["flock", "-n", join(STATE, "lock"), "sh", "-c", "echo held; exec cat"], {

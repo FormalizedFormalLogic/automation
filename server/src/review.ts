@@ -101,17 +101,17 @@ async function tryBuild(project: Project, base: string, head: string): Promise<s
   }
 }
 
-/** Review a pull request, and return what to post. `state` is where built projects are kept. */
+/** Review a pull request, and return what to post. `state` is where toolchains and records are kept. */
 export async function review(state: string, repo: string, pr: number, language: Language): Promise<Review> {
   const job = join(state, "jobs", `${repo.split("/")[1]}-${pr}-${Date.now()}`);
   const workspace = join(job, "workspace");
   const project = new Project(state, repo, job, settings.limits);
   try {
     const { head, evidence } = await pullRequest(repo, pr);
-    await project.updateMain();
-    const base = await project.fetch(pr, head);
+    log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing`);
+    const base = await project.prepare(pr, head);
     const diff = await collect(project, { base, head, evidence }, workspace);
-    log(`${repo}#${pr} at ${head.slice(0, 7)}: building`);
+    log("building");
     const problem = await tryBuild(project, base, head);
 
     const read: Read = (file) => {
@@ -124,7 +124,7 @@ export async function review(state: string, repo: string, pr: number, language: 
       language,
       lean: !problem,
       async ask(prompt, schema) {
-        const view = { workspace, packages: join(project.main, ".lake/packages"), timeout: settings.limits.model };
+        const view = { workspace, packages: join(project.path, ".lake/packages"), timeout: settings.limits.model };
         if (problem) return ask(model, prompt, schema, { ...view, lean: null });
         return project.explore(`explore-${++steps}`, (lean) => ask(model, prompt, schema, { ...view, lean }));
       },
