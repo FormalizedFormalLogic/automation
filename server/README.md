@@ -1,0 +1,47 @@
+# Review server
+
+What does the automated review, in a container on a machine of ours. It takes requests from a queue, one at a time. For each it clones and builds the pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
+
+When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. The change is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
+
+- [`directions/review.md`](../directions/review.md) says what to report.
+- [`config.toml`](config.toml) sets the model and the limits.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/main.ts`](src/main.ts) is the server around it.
+
+## Trying it
+
+The first reviews a pull request, the second makes the change of a comment of a review. Both print the result, and post and commit nothing. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
+
+```bash
+docker compose build
+docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> ja
+docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> apply <comment>
+```
+
+## Running it
+
+1. Write `.env` in this directory, readable only by its owner, with one `NAME=value` per line:
+   - `CLOUDFLARE_ACCOUNT_ID`, `QUEUE_ID`, and `QUEUE_TOKEN`, an API token with the permission to edit queues;
+   - `RESULTS_SECRET`, the same as in the [worker](../worker/README.md);
+   - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
+2. `docker compose up -d --build`. It starts again with the machine, and `docker compose logs -f` shows what it does.
+
+The volume `state` holds the toolchains, the cache of Lake and a record of each review. It can be deleted while the server is stopped.
+
+## Security
+
+A pull request can contain anything, and Lean runs code while it compiles. So Lean and the model each run in a sandbox of their own:
+
+| part | network | credentials |
+| --- | --- | --- |
+| server | yes | the queue, the handing over, the model |
+| model | yes | its own |
+| Lean on a pull request | none | none |
+
+The model can only read the workspace, and uses Lean through a socket. The server decides what is "checked by Lean", never the model. A pull request that sets out to deceive this check can: the label helps the reader of a change, and proves nothing about it.
+
+The sandboxes are made with `bwrap`. For an ordinary user to make one inside a container, [`compose.yaml`](compose.yaml) turns off the system call filter of Docker and its masking of `/proc`. In return the container has no capabilities, cannot gain privileges, is read-only, and does not get the socket of Docker. A hole in the kernel is still a way out, so do not run it on a machine whose other contents matter more than that risk.
+
+## Changing it
+
+Merging deploys nothing. Run `bun run check`, then `docker compose up -d --build`; add `docker compose build --pull --no-cache` before it to take the security fixes of Debian. The Lean tools are fixed in `lean-tools/uv.lock`; renew them with `uv lock --upgrade` there.

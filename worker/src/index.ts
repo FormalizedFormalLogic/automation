@@ -1,0 +1,222 @@
+// The side of the review that GitHub sees. It takes the webhooks of the App, decides who may ask for
+// what, and puts requests in a queue. A machine elsewhere works through them and hands the results
+// back, and they are posted from here, so that the machine never holds a key to GitHub.
+
+import { App } from "@octokit/app";
+import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
+import { verify } from "@octokit/webhooks-methods";
+
+type Language = "en" | "ja";
+
+/** What is put in the queue, as JSON. The server reads it. */
+interface Wanted {
+  repository: string;
+  pr: number;
+  /** A review, or the change that a comment of a review proposes. */
+  wanted: { review: { language: Language; comment: number; message: string } } | { apply: number };
+}
+
+/** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
+interface Result {
+  repository: string;
+  pr: number;
+  /** The comment that was accepted, or else the one that asked for a review. */
+  comment?: number;
+  request?: number;
+  outcome:
+    | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
+    | { commit: { head: string; files: { path: string; contents: string }[] } }
+    | { failure: string };
+}
+
+export interface Env {
+  OWNER: string;
+  REPOSITORIES: string[];
+  APP_ID: string;
+  APP_PRIVATE_KEY: string;
+  WEBHOOK_SECRET: string;
+  RESULTS_SECRET: string;
+  REQUESTS: Queue<string>;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // Somebody with a browser.
+    if (request.method !== "POST") return Response.redirect("https://github.com/FormalizedFormalLogic/automation", 302);
+    const results = new URL(request.url).pathname === "/results";
+    const payload = await request.text();
+    const secret = results ? env.RESULTS_SECRET : env.WEBHOOK_SECRET;
+    const signature = request.headers.get(results ? "X-Signature-256" : "X-Hub-Signature-256") ?? "";
+    if (!signature || !(await verify(secret, payload, signature))) {
+      return new Response("bad signature\n", { status: 401 });
+    }
+    const app = createApp(env);
+    try {
+      if (results) {
+        const settled = await post(app, JSON.parse(payload) as Result, env);
+        return settled ? Response.json({}) : new Response("the pull request has moved on\n", { status: 409 });
+      }
+      await app.webhooks.receive({
+        id: request.headers.get("X-GitHub-Delivery") ?? "",
+        name: request.headers.get("X-GitHub-Event") as "issue_comment",
+        payload: JSON.parse(payload),
+      });
+      return new Response("ok\n");
+    } catch (error) {
+      // A failed delivery is shown in the settings of the App and can be sent again from there.
+      console.error(error);
+      return new Response("failed\n", { status: 500 });
+    }
+  },
+};
+
+// A client for one repository, that can do no more than comment on its pull requests unless it is to commit.
+async function client(app: App, installationId: number, repository: string, contents?: "write") {
+  const options = {
+    type: "installation",
+    installationId,
+    repositoryNames: [repository],
+    permissions: { pull_requests: "write", ...(contents && { contents }) },
+  };
+  const { token } = (await app.octokit.auth(options)) as { token: string };
+  return new Octokit({ auth: token });
+}
+
+async function post(app: App, { repository, pr, comment, request, outcome }: Result, env: Env): Promise<boolean> {
+  if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
+  const target = { owner: env.OWNER, repo: repository };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo, "commit" in outcome ? "write" : undefined);
+  if ("review" in outcome) {
+    // Never a verdict, whatever else the result says.
+    const { commit_id, body, comments } = outcome.review;
+    await github.rest.pulls.createReview({ ...target, pull_number: pr, event: "COMMENT", commit_id, body, comments });
+    return true;
+  }
+  if ("failure" in outcome) {
+    if (comment) {
+      const body = `The change could not be made: ${outcome.failure}.`;
+      await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
+    } else {
+      const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
+      const body = `The review asked for [here](${link}) could not be done: ${outcome.failure}.`;
+      await github.rest.issues.createComment({ ...target, issue_number: pr, body });
+    }
+    return true;
+  }
+  if (!comment) throw new Error("a commit without a comment");
+  const { head, files } = outcome.commit;
+  const { data: pull } = await github.rest.pulls.get({ ...target, pull_number: pr });
+  if (pull.state !== "open" || pull.head.repo?.id !== pull.base.repo.id) throw new Error("not a branch to commit to");
+  if (pull.head.ref === pull.base.repo.default_branch) throw new Error("not a branch of a pull request");
+  if (!files.length || !files.every(({ path }) => /^[\w/]+\.lean$/.test(path))) throw new Error("not only Lean files");
+  if (pull.head.sha !== head) return false;
+  const { createCommitOnBranch: made } = await github.graphql<{ createCommitOnBranch: { commit: { oid: string } } }>(
+    `mutation ($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`,
+    {
+      input: {
+        branch: { repositoryNameWithOwner: `${target.owner}/${target.repo}`, branchName: pull.head.ref },
+        expectedHeadOid: head,
+        message: { headline: "refactor: Apply a point of the review", body: `${pull.html_url}#discussion_r${comment}` },
+        fileChanges: { additions: files.map(({ path, contents }) => ({ path, contents })) },
+      },
+    },
+  );
+  // The commit is there: from here on a failure must not make the server send it again.
+  try {
+    const body = `Done in ${made.commit.oid}. The project builds with it.`;
+    await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
+    await resolve(github, target, pr, comment);
+  } catch (error) {
+    console.error(error);
+  }
+  return true;
+}
+
+async function resolve(github: Octokit, target: { owner: string; repo: string }, pr: number, comment: number) {
+  const query = `query ($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) { pullRequest(number: $pr) {
+      reviewThreads(last: 100) { nodes { id comments(first: 1) { nodes { databaseId } } } }
+    } }
+  }`;
+  interface Threads {
+    repository: {
+      pullRequest: { reviewThreads: { nodes: { id: string; comments: { nodes: { databaseId: number }[] } }[] } };
+    };
+  }
+  const { repository } = await github.graphql<Threads>(query, { ...target, pr });
+  const threads = repository.pullRequest.reviewThreads.nodes;
+  const thread = threads.find(({ comments }) => comments.nodes[0]?.databaseId === comment);
+  if (!thread) return;
+  const mutation = `mutation ($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }`;
+  await github.graphql(mutation, { id: thread.id });
+}
+
+function createApp(env: Env): App {
+  const app = new App({
+    appId: env.APP_ID,
+    privateKey: env.APP_PRIVATE_KEY,
+    webhooks: { secret: env.WEBHOOK_SECRET },
+    Octokit,
+  });
+
+  // As text, since a queue read over HTTP delivers JSON encoded in base64.
+  const ask = (wanted: Wanted) => env.REQUESTS.send(JSON.stringify(wanted), { contentType: "text" });
+
+  app.webhooks.on("issue_comment.created", async ({ payload }) => {
+    const { repository, issue, comment, installation } = payload;
+    if (!installation || repository.owner.login !== env.OWNER) return;
+    if (!env.REPOSITORIES.includes(repository.name)) return;
+    if (!issue.pull_request || issue.state !== "open") return;
+    if (!comment.user || comment.user.type === "Bot") return;
+    const asked = command(comment.body);
+    if (asked?.name !== "review") return;
+
+    const target = { owner: env.OWNER, repo: repository.name };
+    const github = await client(app, installation.id, target.repo);
+    if (!(await mayWrite(github, target, comment.user.login))) return;
+
+    const { language, message } = asked;
+    await ask({ repository: target.repo, pr: issue.number, wanted: { review: { language, comment: comment.id, message } } });
+    await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
+  });
+
+  // The answer to a point of a review.
+  app.webhooks.on("pull_request_review_comment.created", async ({ payload }) => {
+    const { repository, pull_request: pull, comment, installation } = payload;
+    if (!installation || repository.owner.login !== env.OWNER) return;
+    if (!env.REPOSITORIES.includes(repository.name)) return;
+    if (pull.state !== "open" || !comment.in_reply_to_id) return;
+    if (!comment.user || comment.user.type === "Bot") return;
+    if (command(comment.body)?.name !== "apply") return;
+
+    const target = { owner: env.OWNER, repo: repository.name };
+    const github = await client(app, installation.id, target.repo);
+    if (!(await mayWrite(github, target, comment.user.login))) return;
+    const { data: point } = await github.rest.pulls.getReviewComment({ ...target, comment_id: comment.in_reply_to_id });
+    // Only a point of ours can be accepted, and the App cannot commit to a fork.
+    const possible = point.user?.login === "ffl-automaton[bot]" && pull.head.repo?.id === repository.id;
+    if (possible) await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id } });
+    const content = possible ? "eyes" : "confused";
+    await github.rest.reactions.createForPullRequestReviewComment({ ...target, comment_id: comment.id, content });
+  });
+
+  return app;
+}
+
+async function mayWrite(github: Octokit, target: { owner: string; repo: string }, username: string): Promise<boolean> {
+  const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ ...target, username });
+  return data.permission === "admin" || data.permission === "write";
+}
+
+// `@ffl-automaton review`, or `@ffl-automaton review ja` for a review in Japanese, and `@ffl-automaton
+// apply` in answer to a point of it. The command stands alone on its line, so that quoting or
+// explaining it does nothing. The rest of the comment is a message to the reviewer.
+export function command(text: string): { name: string; language: Language; message: string } | null {
+  const line = /^[ \t]*@ffl-automaton[ \t]+(review|apply)(?:[ \t]+(en|ja))?[ \t]*\r?$/m;
+  const match = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").match(line);
+  if (!match?.[1]) return null;
+  // A message in the queue has to stay below 128 KB.
+  const message = text.replace(match[0], "").trim().slice(0, 20_000);
+  return { name: match[1], language: (match[2] ?? "en") as Language, message };
+}

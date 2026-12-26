@@ -1,0 +1,23 @@
+name = "ffl-automaton"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "automaton.formalizedformallogic.org"
+custom_domain = true
+
+# Read over HTTP by the machine that does the reviews.
+[[queues.producers]]
+queue = "ffl-reviewbot"
+binding = "REQUESTS"
+
+[observability]
+enabled = true
+
+[vars]
+OWNER = "FormalizedFormalLogic"
+APP_ID = "4889477"
+# The projects where the commands work.
+REPOSITORIES = ["AlphaCentauri", "BetaHydri", "Foundation"]

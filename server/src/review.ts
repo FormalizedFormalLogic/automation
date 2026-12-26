@@ -1,0 +1,213 @@
+// Review a pull request: collect the evidence, ask the model, check with Lean, and write it up.
+
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { z } from "zod";
+import { collect, pullRequest, Refused } from "./evidence.ts";
+import { LeanError, Project } from "./lean.ts";
+import { ask, type Model, ModelError } from "./models.ts";
+import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
+import settings from "./settings.ts";
+import {
+  type Edit,
+  edited,
+  type Language,
+  type Outcome,
+  patch,
+  type Point,
+  type Read,
+  type Review,
+  writeUp,
+} from "./text.ts";
+
+export { Refused };
+
+export const log = (text: string) => console.error(`${new Date().toISOString().slice(11, 19)} ${text}`);
+
+/** The points that survived the second look, the most important first. */
+export function select(findings: Finding[], verdicts: Verdict[]): Finding[] {
+  const kept = new Map<number, number>();
+  for (const { index, keep, importance } of verdicts) if (keep && findings[index]) kept.set(index, importance);
+  return [...kept].sort(([i, a], [j, b]) => b - a || i - j).map(([index]) => findings[index]!);
+}
+
+/** The new text of each edited file. Only existing Lean files of the library can be edited. */
+export function apply(edits: Edit[], read: Read, library: string, most: number): Map<string, string> {
+  const texts = new Map<string, string>();
+  for (const { file, old, new: replacement } of edits) {
+    const inside = file === `${library}.lean` || file.startsWith(`${library}/`);
+    if (!inside || file.split("/").includes("..") || !file.endsWith(".lean")) {
+      throw new LeanError(`${file} is not a Lean file of the library`);
+    }
+    const text = texts.get(file) ?? read(file);
+    const count = old ? text.split(old).length - 1 : 0;
+    if (count !== 1) throw new LeanError(`the text to replace occurs ${count} times in ${file}`);
+    texts.set(file, text.replace(old, () => replacement));
+  }
+  if (!edits.length) return texts;
+  const size = patch(edits, read)
+    .split("\n")
+    .filter((row) => /^[+-]/.test(row) && !/^(\+\+\+|---) /.test(row)).length;
+  if (!size) throw new LeanError("the edits change nothing");
+  if (size > most) {
+    throw new LeanError(`the change adds and removes ${size} lines, over the ${most} allowed: describe it instead`);
+  }
+  return edited(edits, read);
+}
+
+/** What a reviewer needs from the outside. */
+export interface Tools {
+  ask<T>(prompt: string, schema: z.ZodType<T>): Promise<T>;
+  /** Throws `LeanError` if the change does not build. */
+  check(finding: Finding): Promise<void>;
+  language: Language;
+  /** What the maintainer who asked said besides. */
+  message: string;
+  /** Whether Lean can be used. */
+  lean: boolean;
+}
+
+/** The point with the outcome of its check, or nothing if it did not hold up. */
+export async function settle(finding: Finding, tools: Tools, repairs = settings.points.repairs): Promise<Point | null> {
+  if (!finding.edits.length && !finding.demonstration) return { ...finding, checked: false };
+  try {
+    await tools.check(finding);
+    return { ...finding, checked: true };
+  } catch (error) {
+    if (!(error instanceof LeanError)) throw error;
+    log(`rejected: ${finding.file}:${finding.line}: ${error.message.slice(-400)}`);
+    if (!repairs) return null;
+    const prompt = repairPrompt(finding, error.message, tools.language);
+    const [repaired] = (await tools.ask(prompt, Findings)).findings;
+    return repaired ? settle(repaired, tools, repairs - 1) : null;
+  }
+}
+
+export async function findPoints(tools: Tools): Promise<Point[]> {
+  const deadline = Date.now() + settings.limits.job * 1000;
+  const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message, tools.lean), Findings);
+  log(`${findings.length} candidates`);
+  if (!findings.length) return [];
+  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message, tools.lean), Verdicts);
+  for (const verdict of verdicts) log(`verdict ${JSON.stringify(verdict)}`);
+  const points: Point[] = [];
+  for (const finding of select(findings, verdicts)) {
+    if (points.length === settings.points.total || Date.now() > deadline) break;
+    const point = await settle(tools.lean ? finding : { ...finding, edits: [], demonstration: null }, tools);
+    const questions = points.filter(({ checked }) => !checked).length;
+    if (point && (point.checked || questions < settings.points.unchecked)) points.push(point);
+  }
+  return points;
+}
+
+async function tryBuild(project: Project, base: string, head: string): Promise<string | null> {
+  try {
+    await project.build(base, head);
+    return null;
+  } catch (error) {
+    if (!(error instanceof LeanError)) throw error;
+    log(`no Lean: ${error.message}`);
+    const plain = !error.message.includes("\n") && error.message.length < 100;
+    return plain ? error.message : "the pull request does not build here";
+  }
+}
+
+/** A pull request, laid out for a model and built. */
+export interface Pull {
+  name: string;
+  head: string;
+  diff: string;
+  /** Why Lean cannot be used, if it cannot. */
+  problem: string | null;
+  read: Read;
+  ask<T>(model: Model, prompt: string, schema: z.ZodType<T>): Promise<T>;
+  /** The new text of the edited files. Throws `LeanError` if the project does not build with them. */
+  check(proposal: Pick<Finding, "edits" | "demonstration">, most: number): Promise<Map<string, string>>;
+}
+
+/** Prepare a pull request for as long as `use` takes. `state` is where toolchains and records are kept. */
+export async function opened<T>(state: string, repo: string, pr: number, use: (pull: Pull) => Promise<T>): Promise<T> {
+  const name = `${repo.split("/")[1]}-${pr}-${Date.now()}`;
+  const job = join(state, "jobs", name);
+  const workspace = join(job, "workspace");
+  const project = new Project(state, repo, job, settings.limits);
+  try {
+    const { head, evidence } = await pullRequest(repo, pr);
+    log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing`);
+    const base = await project.prepare(pr, head);
+    const diff = await collect(project, { base, head, evidence }, workspace);
+    log("building");
+    const problem = await tryBuild(project, base, head);
+
+    const read: Read = (file) => {
+      const path = join(workspace, "head", file);
+      if (!existsSync(path) || !statSync(path).isFile()) throw new LeanError(`there is no file ${file}`);
+      return readFileSync(path, "utf8");
+    };
+    let steps = 0;
+    return await use({
+      name,
+      head,
+      diff,
+      problem,
+      read,
+      async ask(model, prompt, schema) {
+        const view = { workspace, packages: join(project.path, ".lake/packages"), timeout: settings.limits.model };
+        if (problem) return ask(model, prompt, schema, { ...view, lean: null });
+        return project.explore(`explore-${++steps}`, (lean) => ask(model, prompt, schema, { ...view, lean }));
+      },
+      async check({ edits, demonstration }, most) {
+        const sources = apply(edits, read, project.library, most);
+        await project.check(`check-${++steps}`, sources, demonstration);
+        return sources;
+      },
+    });
+  } finally {
+    await project.clean();
+  }
+}
+
+/** Let the first model do it that can. */
+export async function withModel<T>(use: (model: Model, name: string) => Promise<T>): Promise<T> {
+  log("asking");
+  for (const key of settings.models) {
+    const model = settings.model[key]!;
+    try {
+      return await use(model, model.name ?? key);
+    } catch (error) {
+      if (!(error instanceof ModelError)) throw error;
+      log(`${key} failed: ${error.message}`);
+    }
+  }
+  throw new Refused("no model gave an answer");
+}
+
+/** What is wanted of a review. */
+export interface Wish {
+  language: Language;
+  /** The comment that asks for it. */
+  comment?: number;
+  /** What it says besides. */
+  message?: string;
+}
+
+/** Review a pull request, and return what to post. */
+export async function review(state: string, repo: string, pr: number, wish: Wish): Promise<Review> {
+  const { language, comment, message = "" } = wish;
+  const request = comment ? `https://github.com/${repo}/pull/${pr}#issuecomment-${comment}` : null;
+  return opened(state, repo, pr, async (pull) => {
+    const { name: record, head, problem } = pull;
+    const outcome = await withModel(async (model, name): Promise<Outcome> => {
+      const points = await findPoints({
+        language,
+        message,
+        lean: !problem,
+        ask: (prompt, schema) => pull.ask(model, prompt, schema),
+        check: async (finding) => void (await pull.check(finding, settings.points.changed_lines)),
+      });
+      return { record, head, model: name, language, request, problem, points };
+    });
+    await Bun.write(join(state, "records", `${record}.json`), JSON.stringify(outcome, null, 1));
+    return writeUp(outcome, pull.diff, pull.read);
+  });
+}

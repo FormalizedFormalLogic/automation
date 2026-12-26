@@ -1,0 +1,32 @@
+name: ffl-reviewbot
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: ffl-reviewbot
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:exec,mode=1777
+    cap_drop: [ALL]
+    # The server puts Lean and the model in sandboxes of their own with `bwrap`. The defaults of
+    # Docker forbid an ordinary user to make one; there are no privileges to be had here instead.
+    security_opt:
+      - no-new-privileges
+      - seccomp=unconfined
+      - systempaths=unconfined
+    mem_limit: 28g
+    cpus: 8
+    pids_limit: 8192
+    stop_grace_period: 30s
+
+volumes:
+  state:

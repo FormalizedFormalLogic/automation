@@ -15,6 +15,29 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 -m unittest discover -s scripts -v
+  reviewbot:
+    name: Check the review bot
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        part: [worker, server]
+    defaults:
+      run:
+        working-directory: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run check
+      - run: bun run build
+  dockerfile:
+    name: Lint the Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -i hadolint/hadolint:v2.17.0 < server/Dockerfile
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest

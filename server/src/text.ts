@@ -1,0 +1,190 @@
+// The text of a review as GitHub shows it.
+
+import { structuredPatch } from "diff";
+import { z } from "zod";
+import type { Finding } from "./prompts.ts";
+
+export const Language = z.enum(["en", "ja"]);
+export type Language = z.infer<typeof Language>;
+
+/** A review as the API of GitHub takes it. */
+export interface Review {
+  commit_id: string;
+  body: string;
+  comments: {
+    path: string;
+    line: number;
+    side: "RIGHT";
+    start_line?: number;
+    start_side?: "RIGHT";
+    body: string;
+  }[];
+}
+
+const MARKER = "<!-- ffl-automaton:review -->";
+/** Leads from a comment back to what was proposed. */
+const marker = (record: string, index: number) => `<!-- ffl-automaton:point ${record}/${index} -->`;
+
+export function recordOf(comment: string): { record: string; index: number } | null {
+  const match = comment.match(/<!-- ffl-automaton:point ([\w-]+)\/(\d+) -->\s*$/);
+  return match && { record: match[1]!, index: Number(match[2]) };
+}
+
+export const WORDS = {
+  en: {
+    language: "English",
+    proof: "Proof",
+    one: "1 point to consider. It is not a verdict.",
+    some: "{} points to consider. None is a verdict.",
+    none: "Nothing to point out.",
+    unavailable: "Lean could not be used, so nothing here is checked: {}",
+    checked: "Checked by Lean: the project builds with this change.",
+    demonstrated: "Checked by Lean:",
+    patch: "The change",
+    accept: "Reply `@ffl-automaton apply` to a point to have it done, built and committed.",
+  },
+  ja: {
+    language: "Japanese",
+    proof: "証明",
+    one: "検討してほしい点が 1 件あります．可否の判定ではありません．",
+    some: "検討してほしい点が {} 件あります．可否の判定ではありません．",
+    none: "指摘はありません．",
+    unavailable: "Lean を使えなかったため，どの指摘も検証されていません：{}",
+    checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
+    demonstrated: "Lean で確認済み：",
+    patch: "変更内容",
+    accept: "指摘に `@ffl-automaton apply` と返信すると，変更を当て，ビルドを確かめてからコミットします．",
+  },
+} as const;
+
+export type Point = Finding & { checked: boolean };
+export type Edit = Finding["edits"][number];
+/** The text of a file at the head of the pull request. */
+export type Read = (file: string) => string;
+
+export interface Outcome {
+  record: string;
+  head: string;
+  model: string;
+  language: Language;
+  /** The address of the comment that asked for it, if one did. */
+  request: string | null;
+  /** Why Lean could not be used, if it could not. */
+  problem: string | null;
+  points: Point[];
+}
+
+/** For each file, the lines of its new version that a diff shows, where GitHub takes comments. */
+export function diffLines(diff: string): Map<string, Set<number>> {
+  const shown = new Map<string, Set<number>>();
+  let [path, line, leftOld, leftNew]: [string | null, number, number, number] = [null, 0, 0, 0];
+  for (const row of diff.split("\n")) {
+    if (leftOld > 0 || leftNew > 0) {
+      const mark = row[0] ?? " ";
+      if (mark === "+" || mark === " ") {
+        if (path !== null) shown.set(path, (shown.get(path) ?? new Set()).add(line));
+        line++;
+        leftNew--;
+      }
+      if (mark === "-" || mark === " ") leftOld--;
+    } else if (row.startsWith("+++ ")) {
+      path = row.startsWith("+++ b/") ? row.slice(6).replace(/\t$/, "") : null;
+    } else {
+      const hunk = row.match(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (hunk) [leftOld, line, leftNew] = [Number(hunk[1] ?? 1), Number(hunk[2]), Number(hunk[3] ?? 1)];
+    }
+  }
+  return shown;
+}
+
+/** Outside code, keep the model from notifying people, embedding images or hiding text. */
+export function tame(text: string): string {
+  const parts = text.split(/(```[^]*?```|`[^`\n]*`)/);
+  return parts
+    .map((part, i) =>
+      i % 2 ? part : part.replaceAll("@", "@\u200b").replaceAll("![", "!\u200b[").replaceAll("<", "&lt;"),
+    )
+    .join("");
+}
+
+export function fenced(text: string, kind: string): string {
+  const longest = Math.max(2, ...(text.match(/`{3,}/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}${kind}\n${text.replace(/^\n+|\n+$/g, "")}\n${fence}`;
+}
+
+/** Something long is folded. */
+const brief = (text: string, title: string) =>
+  text.split("\n").length > 15 ? `<details><summary>${title}</summary>\n\n${text}\n\n</details>` : text;
+
+/** The new text of each edited file. */
+export function edited(edits: Edit[], read: Read): Map<string, string> {
+  const texts = new Map<string, string>();
+  for (const edit of edits) {
+    const text = texts.get(edit.file) ?? read(edit.file);
+    texts.set(edit.file, text.replace(edit.old, () => edit.new));
+  }
+  return texts;
+}
+
+export function patch(edits: Edit[], read: Read): string {
+  return [...edited(edits, read)]
+    .flatMap(([file, text]) => [
+      `--- a/${file}`,
+      `+++ b/${file}`,
+      ...structuredPatch(file, file, read(file), text, "", "", { context: 3 }).hunks.flatMap((hunk) => [
+        `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+        ...hunk.lines,
+      ]),
+    ])
+    .join("\n");
+}
+
+const covers = (lines: Set<number> | undefined, first: number, last: number) => {
+  for (let n = first; n <= last; n++) if (!lines?.has(n)) return false;
+  return first <= last;
+};
+
+export function writeUp({ record, head, model, language, request, problem, points }: Outcome, diff: string, read: Read): Review {
+  const words = WORDS[language];
+  const shown = diffLines(diff);
+  const comments: Review["comments"] = [];
+  const loose: string[] = [];
+  for (const [index, point] of points.entries()) {
+    const lines = shown.get(point.file);
+    const { start_line: first, line: last } = point;
+    const parts = [`**\`${point.kind}\`** ${tame(point.comment.trim())}`];
+    if (point.checked && point.edits.length) {
+      // Not as suggestions of GitHub: those are committed without a build.
+      parts.push(brief(fenced(patch(point.edits, read), "diff"), words.patch), words.checked);
+    }
+    if (point.checked && point.demonstration) {
+      const code = fenced(point.demonstration, "lean");
+      parts.push(words.demonstrated, brief(code, words.proof));
+    }
+    const body = parts.join("\n\n");
+    if (!lines?.has(last)) {
+      loose.push(`\`${point.file.replaceAll("`", "")}:${last}\`\n\n${body}`);
+      continue;
+    }
+    const range = first < last && covers(lines, first, last);
+    comments.push({
+      path: point.file,
+      line: last,
+      side: "RIGHT",
+      ...(range && { start_line: first, start_side: "RIGHT" as const }),
+      body: `${body}\n\n${marker(record, index)}`,
+    });
+  }
+  const count = points.length;
+  const answers = request ? `<br>In answer to [this request](${request})` : "";
+  const body = [
+    words[count === 0 ? "none" : count === 1 ? "one" : "some"].replace("{}", String(count)),
+    ...(comments.length ? [words.accept] : []),
+    ...loose,
+    ...(problem ? [words.unavailable.replace("{}", tame(problem))] : []),
+    // In English in every language, like the kinds of the points.
+    `<sub>Automated review by \`${model}\` at ${head.slice(0, 7)}${answers}</sub>\n${MARKER}`,
+  ];
+  return { commit_id: head, body: body.join("\n\n"), comments };
+}
