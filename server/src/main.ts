@@ -22,7 +22,7 @@ import { Language, type Review } from "./text.ts";
 const Request = z.object({
   repository: z.string(),
   pr: z.int().positive(),
-  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string() }) }), z.object({ apply: z.int() })]),
+  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() })]),
 });
 type Request = z.infer<typeof Request>;
 
@@ -33,7 +33,9 @@ interface Result {
   /** The comment that was accepted, or else the one that asked for a review, if one did. */
   comment?: number;
   request?: number;
-  outcome: { review: Review } | { commit: Commit } | { failure: string };
+  /** The check that shows how far a review is. */
+  check?: number;
+  outcome: { started: true } | { review: Review } | { commit: Commit } | { failure: string };
 }
 
 const STATE = "/state";
@@ -113,7 +115,8 @@ async function handOver(result: Result): Promise<boolean> {
 
 async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
   const repo = `${settings.owner}/${repository}`;
-  const about = "apply" in wanted ? { comment: wanted.apply } : { request: wanted.review.comment };
+  const about = "apply" in wanted ? { comment: wanted.apply } : { request: wanted.review.comment, check: wanted.review.check };
+  if (about.check) await handOver({ repository, pr, ...about, outcome: { started: true } });
   for (let round = 0; ; round++) {
     let outcome: Result["outcome"];
     try {
