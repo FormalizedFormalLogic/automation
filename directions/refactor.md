@@ -60,7 +60,7 @@ What to do with one:
 
 - **Fold a lemma used once into its use**, and do not keep what is obtainable from existing results in about two steps, unless it is used often.
 - **Collect what is reused**, or can reasonably be packaged for reuse, and put it where its topic is.
-- **Delete what nothing refers to**, after checking that it is not a main result, and that it is not used implicitly, as an instance or through `@[simp]` or `@[grind]`. Building without it is the test.
+- **Delete what nothing refers to**, after checking that it is not a main result or the `alias` with its customary name, and that it is not used implicitly, as an instance or through `@[simp]` or `@[grind]`. Building without it is the test.
 - **State the stronger fact.** When a proof establishes more than its statement, make that the `theorem` and derive the original as a `lemma`, unchanged.
 - **Do not hide a misplaced general lemma** by making it `private`. Move it.
 
@@ -111,7 +111,7 @@ Similar forms are treated in the same way.
 
 ## Renaming, moving, deleting
 
-- **No compatibility layer.** Update every use in the same pull request and remove the old name. No aliases, wrappers, forwarding modules, deprecation shims or second names for one theorem. Users of an older revision adapt when they update.
+- **No compatibility layer.** Update every use in the same pull request and remove the old name. No aliases, wrappers, forwarding modules, deprecation shims or second names for one theorem. Users of an older revision adapt when they update. The `alias` that gives a theorem its customary name, as described in [style.md](./style.md#declarations-1), is not such a second name: it is there for searching, not for compatibility.
 - **Search the whole repository for uses**, including named arguments (`(x := …)`), `forgive.yml`, docstrings, and names derived from the old one. `foo_iff` and `foo_of_bar` are renamed with `foo`.
 - **Moving a file** updates every import and deletes the old path.
 - After adding, moving or deleting a file, regenerate the root module.

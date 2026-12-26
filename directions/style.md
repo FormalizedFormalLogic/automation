@@ -404,6 +404,23 @@ lemma val_pred {n : ℕ} (h : 0 < n) : (pred n (h := h)).val = n - 1 := rfl
 ### Declarations
 
 - **A name describes the conclusion**, not the proof and not the place where it is used.
+- **A theorem is not named after a person**, as a rule. A person's name does not say what the theorem states, and one person has several theorems. The theorem gets a name that describes its conclusion, and the customary name, which many will search for, is an `alias` right after it, with a one-line docstring that says whose theorem it is.
+
+  ```lean
+  -- Avoid:
+  theorem euclid (n : ℕ) : ∃ p, n ≤ p ∧ Nat.Prime p := …
+
+  -- Prefer:
+  theorem exists_infinite_primes (n : ℕ) : ∃ p, n ≤ p ∧ Nat.Prime p := …
+
+  /-- Euclid's theorem. -/
+  alias euclid := exists_infinite_primes
+  ```
+
+  - A file is named for its content as well, not after a person.
+  - The rule is about theorems. An object whose established name contains a person's, such as a Cauchy sequence, keeps it: it is the name of the notion in the literature.
+  - Existing theorems are not renamed in passing: that is a `refactor` of its own.
+  - Titles of issues and pull requests may use the customary name.
 - **A name claims no more than the statement**: no `_iff` for one direction, no `_eq` for an inequality, no `unique` without uniqueness.
 - **Look at neighbouring declarations first.** Agreement with them is worth more than a name that is better in isolation.
 - **Full names, not private abbreviations**: `LeastUpperBound`, not `LUB`, and likewise in the lemmas derived from it. Abbreviations the repository already uses are fine.
@@ -671,5 +688,5 @@ Citations end the docstring, one line per key. Write the key alone, without theo
 - The key must have an entry in `references.yml` (Hayagriva, sorted by key), added in the same pull request.
 - **Open the source and check that it contains the statement.** A plausible key on the wrong result is worse than no citation.
 - Cite the source the declaration actually follows, not the nearest one. If it combines two, cite both.
-- No citations in running text, and no author names, years or titles spelled out.
+- No citations in running text, and no author names, years or titles spelled out. The customary name of a theorem is not a citation: the docstring of its [alias](#declarations-1) may name the person.
 - Where there is no source, cite nothing. Never write prose to say that a result is routine or has no source.

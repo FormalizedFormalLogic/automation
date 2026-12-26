@@ -30,7 +30,7 @@ For each new lemma, definition, instance and `private` helper, ask what would be
 
 - **Search for its uses** in the whole project, by name and as an instance or through an attribute such as `@[simp]`.
 - **Say what replaces it**: the use it can be folded into, or the existing results that give it in about two steps.
-- **Not a finding**: a main result, a lemma that characterizes a new definition, or a member of a family whose other members are used. None of these needs a use in the same pull request.
+- **Not a finding**: a main result, the `alias` that gives a theorem its customary name, a lemma that characterizes a new definition, or a member of a family whose other members are used. None of these needs a use in the same pull request.
 
 ### `duplicate-declaration`: does it exist already?
 
