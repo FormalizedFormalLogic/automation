@@ -32,7 +32,7 @@ export function select(findings: Finding[], verdicts: Verdict[]): Finding[] {
 }
 
 /** Whether a file is a Lean file of the library. */
-const inLibrary = (library: string) => (file: string) =>
+export const inLibrary = (library: string) => (file: string) =>
   (file === `${library}.lean` || file.startsWith(`${library}/`)) && !file.split("/").includes("..") && file.endsWith(".lean");
 
 /** A way to read the files of a directory. */

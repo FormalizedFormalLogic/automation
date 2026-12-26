@@ -5,6 +5,8 @@
 //                                     review one pull request and print it, posting nothing
 //   ffl-reviewbot OWNER/NAME N apply COMMENT
 //                                     print the commit for a comment of a review, committing nothing
+//   ffl-reviewbot OWNER/NAME N repair
+//                                     print the repair of a dependency bump that does not build, committing nothing
 //   ffl-reviewbot issue N             print the pull request for an issue about the directions, opening none
 //
 // It needs no access to GitHub beyond what is public: the worker posts what it hands over.
@@ -15,6 +17,7 @@ import { z } from "zod";
 import { accept, type Commit } from "./accept.ts";
 import { type Draft, propose } from "./directions.ts";
 import { remove } from "./lean.ts";
+import { type Repaired, repair, Skipped } from "./repair.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
@@ -24,7 +27,7 @@ import { Language, type Review } from "./text.ts";
 const Request = z.object({
   repository: z.string(),
   pr: z.int().positive(),
-  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() })]),
+  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() }), z.object({ repair: z.object({ head: z.string(), check: z.int() }) })]),
 });
 type Request = z.infer<typeof Request>;
 
@@ -41,6 +44,14 @@ interface Result {
   /** The check that shows how far a review is. */
   check?: number;
   outcome: { started: true } | { review: Review } | { commit: Commit } | { failure: string };
+}
+
+/** What the worker takes there for a dependency bump. */
+interface Fixed {
+  repository: string;
+  pr: number;
+  check: number;
+  bump: { started: true } | { repaired: Repaired } | { skipped: string } | { failure: string };
 }
 
 /** What the worker takes there for an issue about the directions. */
@@ -108,7 +119,7 @@ async function queue(action: "pull" | "ack", data: object): Promise<Message[]> {
 }
 
 /** Returns whether it is settled: a commit is refused if the pull request has moved on. */
-async function handOver(result: Result | Answer): Promise<boolean> {
+async function handOver(result: Result | Answer | Fixed): Promise<boolean> {
   const body = JSON.stringify(result);
   const headers = { "X-Signature-256": await sign(setting("RESULTS_SECRET"), body) };
   for (const wait of [5, 20, 80, 0]) {
@@ -142,7 +153,21 @@ async function answer(issue: number, attempts: number): Promise<void> {
   await handOver({ issue, outcome });
 }
 
+/** If the branch has moved on meanwhile, that is for the checks of its new commit to bring here again. */
+async function fix(repository: string, pr: number, { head, check }: { head: string; check: number }, attempts: number) {
+  await handOver({ repository, pr, check, bump: { started: true } });
+  let bump: Fixed["bump"];
+  try {
+    if (attempts > 2) throw new Refused("it was interrupted twice");
+    bump = { repaired: await repair(STATE, `${settings.owner}/${repository}`, pr, head) };
+  } catch (error) {
+    bump = error instanceof Skipped ? { skipped: error.message } : failure(error);
+  }
+  await handOver({ repository, pr, check, bump });
+}
+
 async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
+  if ("repair" in wanted) return fix(repository, pr, wanted.repair, attempts);
   const repo = `${settings.owner}/${repository}`;
   const about = "apply" in wanted ? { comment: wanted.apply } : { request: wanted.review.comment, check: wanted.review.check };
   if (about.check) await handOver({ repository, pr, ...about, outcome: { started: true } });
@@ -164,8 +189,9 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
 }
 
 async function serve(): Promise<never> {
-  // One review may take its whole time limit and some more; until then nobody else gets the request.
-  const pull = { batch_size: 1, visibility_timeout_ms: settings.limits.job * 2 * 1000 };
+  // One request may take its whole time limit and some more; until then nobody else gets it.
+  const longest = Math.max(settings.limits.job, settings.repair.job);
+  const pull = { batch_size: 1, visibility_timeout_ms: longest * 2 * 1000 };
   setting("RESULTS_SECRET");
   log("waiting for requests");
   while (true) {
@@ -198,7 +224,9 @@ if (import.meta.main) {
       const result =
         language === "apply"
           ? await accept(STATE, repo, Number(pr), Number(comment))
-          : await review(STATE, repo, Number(pr), { language: Language.parse(language ?? "en"), message: comment });
+          : language === "repair"
+            ? await repair(STATE, repo, Number(pr))
+            : await review(STATE, repo, Number(pr), { language: Language.parse(language ?? "en"), message: comment });
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
     }

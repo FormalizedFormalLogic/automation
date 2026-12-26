@@ -232,7 +232,7 @@ Anything else, such as "blocked" or "belongs in Foundation", is said in the thre
 
 `lake-manifest.json` and `lean-toolchain` move together, forward only, and only the `update-deps` workflow moves them. Never run `lake update` by hand or pin a dependency back.
 
-A bump that breaks nothing merges itself. One that breaks something waits for a repair on its branch, and takes precedence over picking up an issue:
+A bump merges itself once its checks are green. One that breaks something is repaired on its branch by the automation of the organization. Leave it alone unless a human gives it to you: two repairs at once undo each other. Whoever repairs it, the automation included, does the following:
 
 1. Pull the branch, fetch the caches with `just cache`, and build.
 2. Read the errors against the upstream diff that the pull request links, and repair: renames, changed signatures, moved lemmas. What an upstream deleted and this repository still uses moves here.
