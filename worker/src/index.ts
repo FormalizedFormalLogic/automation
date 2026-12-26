@@ -13,7 +13,7 @@ interface Wanted {
   repository: string;
   pr: number;
   /** A review, with the comment that asked for it if one did, or the change that a comment of a review proposes. */
-  wanted: { review: { language: Language; comment?: number; message: string } } | { apply: number };
+  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number };
 }
 
 /** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
@@ -23,7 +23,10 @@ interface Result {
   /** The comment that was accepted, or else the one that asked for a review, if one did. */
   comment?: number;
   request?: number;
+  /** The check that shows how far a review is. */
+  check?: number;
   outcome:
+    | { started: true }
     | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
     | { commit: { head: string; files: { path: string; contents: string }[] } }
     | { failure: string };
@@ -32,6 +35,7 @@ interface Result {
 export interface Env {
   OWNER: string;
   REPOSITORIES: string[];
+  JAPANESE: string[];
   APP_ID: string;
   APP_PRIVATE_KEY: string;
   WEBHOOK_SECRET: string;
@@ -73,27 +77,42 @@ export default {
   },
 };
 
-// A client for one repository, that can do no more than comment on its pull requests unless it is to commit.
-async function client(app: App, installationId: number, repository: string, contents?: "write") {
+// A client for one repository, that can do no more than comment on its pull requests unless it is given more.
+async function client(app: App, installationId: number, repository: string, more?: { contents?: "write"; checks?: "write" }) {
   const options = {
     type: "installation",
     installationId,
     repositoryNames: [repository],
-    permissions: { pull_requests: "write", ...(contents && { contents }) },
+    permissions: { pull_requests: "write", ...more },
   };
   const { token } = (await app.octokit.auth(options)) as { token: string };
   return new Octokit({ auth: token });
 }
 
-async function post(app: App, { repository, pr, comment, request, outcome }: Result, env: Env): Promise<boolean> {
+async function post(app: App, { repository, pr, comment, request, check, outcome }: Result, env: Env): Promise<boolean> {
   if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
   const target = { owner: env.OWNER, repo: repository };
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
-  const github = await client(app, installation.id, target.repo, "commit" in outcome ? "write" : undefined);
+  const github = await client(app, installation.id, target.repo, "commit" in outcome ? { contents: "write" } : { checks: "write" });
+  const run = check ? { ...target, check_run_id: check } : null;
+  if ("started" in outcome) {
+    if (run) await github.rest.checks.update({ ...run, status: "in_progress" });
+    return true;
+  }
   if ("review" in outcome) {
     // Never a verdict, whatever else the result says.
     const { commit_id, body, comments } = outcome.review;
-    await github.rest.pulls.createReview({ ...target, pull_number: pr, event: "COMMENT", commit_id, body, comments });
+    const { data: review } = await github.rest.pulls.createReview({
+      ...target,
+      pull_number: pr,
+      event: "COMMENT",
+      commit_id,
+      body,
+      comments,
+    });
+    // Points are no verdict either, so the check succeeds with them. The first line says how many there are.
+    const output = { title: body?.split("\n")[0] ?? "", summary: `[The review](${review.html_url}) of ${commit_id}` };
+    if (run) await settled(github.rest.checks.update({ ...run, conclusion: "success", details_url: review.html_url, output }));
     return true;
   }
   if ("failure" in outcome) {
@@ -105,6 +124,8 @@ async function post(app: App, { repository, pr, comment, request, outcome }: Res
       const which = request ? `The review asked for [here](${link})` : "The automatic review";
       const body = `${which} could not be done: ${outcome.failure}.`;
       await github.rest.issues.createComment({ ...target, issue_number: pr, body });
+      const output = { title: "The review could not be done", summary: outcome.failure };
+      if (run) await settled(github.rest.checks.update({ ...run, conclusion: "neutral", output }));
     }
     return true;
   }
@@ -137,6 +158,11 @@ async function post(app: App, { repository, pr, comment, request, outcome }: Res
   return true;
 }
 
+// What was posted is there: a failure after it must not make the server send it again.
+async function settled(update: Promise<unknown>) {
+  await update.catch((error) => console.error(error));
+}
+
 async function resolve(github: Octokit, target: { owner: string; repo: string }, pr: number, comment: number) {
   const query = `query ($owner: String!, $repo: String!, $pr: Int!) {
     repository(owner: $owner, name: $repo) { pullRequest(number: $pr) {
@@ -167,6 +193,18 @@ function createApp(env: Env): App {
   // As text, since a queue read over HTTP delivers JSON encoded in base64.
   const ask = (wanted: Wanted) => env.REQUESTS.send(JSON.stringify(wanted), { contentType: "text" });
 
+  // Put a review in the queue, with a check on the pull request that shows how far it is.
+  const askReview = async (
+    github: Octokit,
+    { repository, pr, head }: { repository: string; pr: number; head: string },
+    review: { language: Language | null; comment?: number; message: string },
+  ) => {
+    const target = { owner: env.OWNER, repo: repository };
+    const { data: check } = await github.rest.checks.create({ ...target, name: "AI review", head_sha: head, status: "queued" });
+    const language = review.language ?? (env.JAPANESE.includes(repository) ? "ja" : "en");
+    await ask({ repository, pr, wanted: { review: { ...review, language, check: check.id } } });
+  };
+
   app.webhooks.on("issue_comment.created", async ({ payload }) => {
     const { repository, issue, comment, installation } = payload;
     if (!installation || repository.owner.login !== env.OWNER) return;
@@ -177,11 +215,13 @@ function createApp(env: Env): App {
     if (asked?.name !== "review") return;
 
     const target = { owner: env.OWNER, repo: repository.name };
-    const github = await client(app, installation.id, target.repo);
+    const github = await client(app, installation.id, target.repo, { checks: "write" });
     if (!(await mayWrite(github, target, comment.user.login))) return;
 
     const { language, message } = asked;
-    await ask({ repository: target.repo, pr: issue.number, wanted: { review: { language, comment: comment.id, message } } });
+    const { data: pull } = await github.rest.pulls.get({ ...target, pull_number: issue.number });
+    const about = { repository: target.repo, pr: issue.number, head: pull.head.sha };
+    await askReview(github, about, { language, comment: comment.id, message });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
 
@@ -194,7 +234,9 @@ function createApp(env: Env): App {
     if (pull.state !== "open" || pull.draft) return;
     const labels = payload.action === "labeled" ? [payload.label] : pull.labels;
     if (!labels.some((label) => label && STAGES.includes(label.name))) return;
-    await ask({ repository: repository.name, pr: pull.number, wanted: { review: { language: "en", message: "" } } });
+    const github = await client(app, installation.id, repository.name, { checks: "write" });
+    const about = { repository: repository.name, pr: pull.number, head: pull.head.sha };
+    await askReview(github, about, { language: null, message: "" });
   });
 
   // The answer to a point of a review.
@@ -225,14 +267,14 @@ async function mayWrite(github: Octokit, target: { owner: string; repo: string }
   return data.permission === "admin" || data.permission === "write";
 }
 
-// `@ffl-automaton review`, or `@ffl-automaton review ja` for a review in Japanese, and `@ffl-automaton
-// apply` in answer to a point of it. The command stands alone on its line, so that quoting or
+// `@ffl-automaton review`, with `en` or `ja` for a language other than that of the project, and
+// `@ffl-automaton apply` in answer to a point of it. The command stands alone on its line, so that quoting or
 // explaining it does nothing. The rest of the comment is a message to the reviewer.
-export function command(text: string): { name: string; language: Language; message: string } | null {
+export function command(text: string): { name: string; language: Language | null; message: string } | null {
   const line = /^[ \t]*@ffl-automaton[ \t]+(review|apply)(?:[ \t]+(en|ja))?[ \t]*\r?$/m;
   const match = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").match(line);
   if (!match?.[1]) return null;
   // A message in the queue has to stay below 128 KB.
   const message = text.replace(match[0], "").trim().slice(0, 20_000);
-  return { name: match[1], language: (match[2] ?? "en") as Language, message };
+  return { name: match[1], language: (match[2] ?? null) as Language | null, message };
 }

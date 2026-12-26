@@ -95,7 +95,7 @@ An empty review is a good result. Do not fill it up.
 - **One problem, one point, at most three sentences**: what you noticed, the evidence, what you would do.
 - **Ask when it is a judgement** ("Is this needed?"), and **state it when it is a fact** ("This is false for `n = 0`"). Do not turn a fact into a question to be polite.
 - **Anchor it** to the line of the declaration or step in question, among the lines the diff shows. For a problem in several places, take the first and list the others.
-- **English unless the request asks for Japanese**, Lean in backticks, mathematics in TeX, one paragraph per line. In Japanese, use `，` and `．` for punctuation, end sentences in the polite form (です・ます), and leave names of declarations and tactics as they are.
+- **English unless you are asked for Japanese**, Lean in backticks, mathematics in TeX, one paragraph per line. In Japanese, use `，` and `．` for punctuation, end sentences in the polite form (です・ます), and leave names of declarations and tactics as they are.
 
 | avoid | prefer |
 | --- | --- |
