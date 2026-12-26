@@ -35,6 +35,17 @@ repository = "automation"
 changed_lines = 200
 repairs = 2
 
+[repair]
+# The same for one answer of the model on a dependency bump that does not build. It is asked this
+# often until the project builds, and then this often to use what the dependencies have now.
+changed_lines = 1000
+rounds = 8
+alignments = 3
+# In seconds: one build, one answer of the model, and when to stop asking.
+build = 2400
+model = 2400
+job = 7200
+
 [limits]
 # In seconds: building the pull request, one check, one answer of the model, and the whole review.
 build = 1500

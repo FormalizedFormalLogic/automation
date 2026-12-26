@@ -1,6 +1,7 @@
 # Called by the projects on a schedule, and free of anything particular to one of them: what to move
 # is read from the caller's `lakefile.toml`. The caller grants `contents` and `pull-requests` write
-# access. `github`, `vars` and the first checkout are the caller's.
+# access. `github`, `vars` and the first checkout are the caller's. If the checks of the pull request
+# fail, the worker and the server in this repository repair it on the same branch.
 name: Update dependencies
 
 on:
@@ -164,21 +165,13 @@ jobs:
           fi
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
-      - name: Queue the merge of a pins-only bump
+      - name: Queue the merge
         if: steps.push.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           NUMBER: ${{ steps.open.outputs.number }}
         run: |
           set -euo pipefail
-          extra=$(git diff --name-only origin/main...HEAD |
-            grep -vxE 'lake-manifest\.json|lakefile\.toml|lean-toolchain' || true)
-          if [ -n "$extra" ]; then
-            echo "the branch also changes:"
-            echo "$extra"
-            echo "the merge of #$NUMBER stays a human's"
-            exit 0
-          fi
           # Without required checks `--auto` merges at once, before the build has said anything.
           required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
             --jq '[.[] | select(.type == "required_status_checks")] | length')
