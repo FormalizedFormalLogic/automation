@@ -59,7 +59,7 @@ Put this in the project's `AGENTS.md`, and below it only what is particular to t
 
 The directions in https://github.com/FormalizedFormalLogic/automation are binding here. Before writing Lean code, refactoring, or opening a pull request, read its `AGENTS.md`, which says which files your task needs, and then those files in full. Where they disagree with this file, this file wins.
 
-If they are not available as a local checkout, clone the repository outside this project. If you cannot reach it, say so instead of guessing what it says.
+If they are not available as a local checkout, clone the repository outside this project. If they are, bring the checkout up to date before reading, since an old one lacks the newer rules and nothing reports it: run `git pull --ff-only` in it, or, if it has local changes or is on another branch, `git fetch origin`, and read the files from `origin/main` (`git show origin/main:AGENTS.md`). If you cannot reach the repository, say so instead of guessing what it says.
 ```
 
 **Refer to the repository as a whole**, never to a file or a section inside it, wherever a project mentions it: in documents, scripts, error messages and comments. Where things are in here changes often. The fixed places are this `AGENTS.md`, which leads to the rest, and the workflows and scripts a project calls, listed in `README.md`.
