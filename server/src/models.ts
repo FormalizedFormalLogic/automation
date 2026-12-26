@@ -14,12 +14,14 @@ export class ModelError extends Error {}
 export interface Model {
   adapter: string;
   name?: string;
+  /** Whom commits name as their author besides the App. */
+  author: string;
 }
 
 /** What a model sees: the workspace, read-only, and the socket of the Lean tools if there is one. */
 export interface View {
   workspace: string;
-  packages: string;
+  packages: string | null;
   lean: string | null;
   timeout: number;
 }
@@ -31,7 +33,7 @@ async function start(command: string[], prompt: string, view: View, secrets: str
   const options = sandbox(
     [
       ...["--dir", "/tmp/home", "--ro-bind", view.workspace, "/review"],
-      ...["--ro-bind", view.packages, "/review/deps"],
+      ...(view.packages ? ["--ro-bind", view.packages, "/review/deps"] : []),
       ...(view.lean ? ["--ro-bind", view.lean, "/socket"] : []),
       ...mounts,
     ],

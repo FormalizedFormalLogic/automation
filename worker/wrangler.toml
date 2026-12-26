@@ -19,5 +19,7 @@ enabled = true
 [vars]
 OWNER = "FormalizedFormalLogic"
 APP_ID = "4889477"
+# The repository of the directions, where issues labelled `update-direction` get a pull request.
+DIRECTIONS = "automation"
 # The projects where reviews are done.
 REPOSITORIES = ["AlphaCentauri", "BetaHydri", "Concatenation", "Foundation", "TertiaStruthionum"]

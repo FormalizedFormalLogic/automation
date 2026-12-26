@@ -8,6 +8,7 @@ The side of the automated review that GitHub sees: a Cloudflare Worker at `autom
 - When they answer a point of a review with `@ffl-automaton apply`, it puts a request for that change in the queue. It works on branches of the project only, not on forks.
 - It takes finished reviews at `/results` and posts them under the name of the App, always as a comment, never as an approval or a request for changes.
 - It takes finished changes there too, and commits them to the branch of the pull request, unless that has moved on meanwhile: then the server does it again. Only `.lean` files are accepted.
+- When an issue of this repository gets the label `update-direction`, and nobody is assigned and no pull request belongs to it yet, it puts a request for one in the queue. It opens the pull request that comes back, which may change `AGENTS.md`, `README.md` and `directions/` only, with the same label, or says on the issue why there is none. It merges nothing.
 
 It alone holds the key of the App. The projects where it does all this are listed in [`wrangler.toml`](wrangler.toml), and the languages of the reviews in [`REVIEWER-LANG.json`](../REVIEWER-LANG.json). Both take effect when the worker is deployed.
 
@@ -20,7 +21,7 @@ After `bun install`, logged in to the Cloudflare account that holds the domain:
 3. Set the secrets with `bunx wrangler secret put <name>`:
    - `WEBHOOK_SECRET` and `RESULTS_SECRET`, two different random strings;
    - `APP_PRIVATE_KEY`, a private key of the App. The Workers runtime does not read the format GitHub hands out, so convert it on the way: `openssl pkcs8 -topk8 -nocrypt -in key.pem | bunx wrangler secret put APP_PRIVATE_KEY`.
-4. In the settings of the App, give it read and write access to checks, contents, issues and pull requests, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Issue comment", "Pull request" and "Pull request review comment".
+4. In the settings of the App, give it read and write access to checks, contents, issues and pull requests, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Issues", "Issue comment", "Pull request" and "Pull request review comment".
 
 ## Changing it
 
