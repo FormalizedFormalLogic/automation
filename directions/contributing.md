@@ -172,7 +172,7 @@ For each hypothesis and instance, `variable` ones included, say what fails witho
 
 ### Placement and names
 
-Is each generic lemma in a generic module? Does each name describe the conclusion, and claim no more than it?
+Is each generic definition and lemma in a generic module, and does nothing there serve only the construction at hand? See [style.md](./style.md#generic-and-specific-material). Does each name describe the conclusion, and claim no more than it?
 
 ### Proofs
 
