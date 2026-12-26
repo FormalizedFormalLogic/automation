@@ -189,9 +189,21 @@ An existence statement that cannot be avoided but is used over and over is turne
 
 ### Universes
 
-- Quantify with `Type*`. In a statement that itself quantifies over types, declare `universe u` and write `Type u`. A bare `Type` restricts the result to the lowest universe without saying so.
-- One case needs a concrete `Type`: a universe that occurs only in a *hypothesis* cannot be determined at the use site, and elaboration fails with "contains universe level metavariables". The concrete form is also the weaker hypothesis, so nothing is lost.
-- Where elaboration stalls on an ambiguous universe, write `foo.{u}` at the use site instead of restructuring the statement.
+**State universes as generally as possible**, including one that occurs only in a hypothesis. A bare `Type` restricts the result to the lowest universe without saying so: a caller who has the hypothesis for types in another universe cannot use the lemma, while the general form contains the concrete one as `foo.{0}`.
+
+```lean
+-- Avoid:
+lemma of_forall_card {p : ℕ → Prop} (H : ∀ (α : Type) [Fintype α], p (Fintype.card α)) (n : ℕ) : p n
+
+-- Prefer:
+lemma of_forall_card {p : ℕ → Prop} (H : ∀ (α : Type*) [Fintype α], p (Fintype.card α)) (n : ℕ) : p n
+```
+
+- Quantify with `Type*`. Declare `universe u` and write `Type u` where the universe has to be named.
+- **Where the universe cannot be inferred, give it at the use site**, `foo.{0}`, instead of fixing it in the statement. Elaboration then fails with "contains universe level metavariables", typically because the universe occurs only in a hypothesis.
+- **Keep the universes of a statement independent of each other** where possible, rather than tying them with `max` or sharing one variable. If the proof needs a type in another universe, move it there: `Shrink` takes a finite or countable type to any universe, while `ULift` only moves a type up.
+- **A concrete `Type` is right** for an object that lives there, such as a structure on `ℕ` or `Fin n`, and inside a proof that only has to pick one universe.
+- To check, search the diff for a bare `Type` in the statements.
 
 ## Definitions
 
