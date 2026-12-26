@@ -4,6 +4,7 @@ import type { Model } from "./models.ts";
 export default settings as {
   worker: string;
   owner: string;
+  directions: { repository: string; changed_lines: number; repairs: number };
   models: string[];
   max_diff_bytes: number;
   siblings: string[];

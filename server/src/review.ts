@@ -31,14 +31,22 @@ export function select(findings: Finding[], verdicts: Verdict[]): Finding[] {
   return [...kept].sort(([i, a], [j, b]) => b - a || i - j).map(([index]) => findings[index]!);
 }
 
-/** The new text of each edited file. Only existing Lean files of the library can be edited. */
-export function apply(edits: Edit[], read: Read, library: string, most: number): Map<string, string> {
+/** Whether a file is a Lean file of the library. */
+const inLibrary = (library: string) => (file: string) =>
+  (file === `${library}.lean` || file.startsWith(`${library}/`)) && !file.split("/").includes("..") && file.endsWith(".lean");
+
+/** A way to read the files of a directory. */
+export const reader = (directory: string): Read => (file) => {
+  const path = join(directory, file);
+  if (!existsSync(path) || !statSync(path).isFile()) throw new LeanError(`there is no file ${file}`);
+  return readFileSync(path, "utf8");
+};
+
+/** The new text of each edited file. Only existing files that are `allowed` can be edited. */
+export function apply(edits: Edit[], read: Read, allowed: (file: string) => boolean, most: number): Map<string, string> {
   const texts = new Map<string, string>();
   for (const { file, old, new: replacement } of edits) {
-    const inside = file === `${library}.lean` || file.startsWith(`${library}/`);
-    if (!inside || file.split("/").includes("..") || !file.endsWith(".lean")) {
-      throw new LeanError(`${file} is not a Lean file of the library`);
-    }
+    if (!allowed(file)) throw new LeanError(`${file} is not a file that may be edited`);
     const text = texts.get(file) ?? read(file);
     const count = old ? text.split(old).length - 1 : 0;
     if (count !== 1) throw new LeanError(`the text to replace occurs ${count} times in ${file}`);
@@ -139,11 +147,7 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
     log("building");
     const problem = await tryBuild(project, base, head);
 
-    const read: Read = (file) => {
-      const path = join(workspace, "head", file);
-      if (!existsSync(path) || !statSync(path).isFile()) throw new LeanError(`there is no file ${file}`);
-      return readFileSync(path, "utf8");
-    };
+    const read = reader(join(workspace, "head"));
     let steps = 0;
     return await use({
       name,
@@ -157,7 +161,7 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
         return project.explore(`explore-${++steps}`, (lean) => ask(model, prompt, schema, { ...view, lean }));
       },
       async check({ edits, demonstration }, most) {
-        const sources = apply(edits, read, project.library, most);
+        const sources = apply(edits, read, inLibrary(project.library), most);
         await project.check(`check-${++steps}`, sources, demonstration);
         return sources;
       },

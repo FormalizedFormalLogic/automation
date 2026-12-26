@@ -69,6 +69,10 @@ A pull request labelled `statement-formalized` or `proof-formalized` gets an aut
 - [`worker/`](worker/README.md), on Cloudflare, receives the comment and posts the review.
 - [`server/`](server/README.md), on a machine of ours, does the review. The two are connected by a queue.
 
+## Changing the directions
+
+An issue here with the label `update-direction` gets a pull request by itself, made by the same worker and server, unless somebody is assigned to it. A human reviews and merges it.
+
 ## License
 
 [Apache-2.0](LICENSE)

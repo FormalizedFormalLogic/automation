@@ -33,8 +33,17 @@ interface Result {
     | { failure: string };
 }
 
+/** The same for an issue about the directions, which is put in the queue as `{ issue }`. */
+interface Answer {
+  issue: number;
+  outcome:
+    | { draft: { head: string; title: string; body: string; author: string; files: { path: string; contents: string }[] } }
+    | { failure: string };
+}
+
 export interface Env {
   OWNER: string;
+  DIRECTIONS: string;
   REPOSITORIES: string[];
   APP_ID: string;
   APP_PRIVATE_KEY: string;
@@ -45,6 +54,8 @@ export interface Env {
 
 /** The labels of a pull request that lands the statement or the proof of a theorem. */
 const STAGES = ["statement-formalized", "proof-formalized"];
+/** The label of an issue that asks for a change of the directions, and of the pull request for it. */
+const DIRECTION = "update-direction";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -60,7 +71,8 @@ export default {
     const app = createApp(env);
     try {
       if (results) {
-        const settled = await post(app, JSON.parse(payload) as Result, env);
+        const result = JSON.parse(payload) as Result | Answer;
+        const settled = "issue" in result ? await propose(app, result, env) : await post(app, result, env);
         return settled ? Response.json({}) : new Response("the pull request has moved on\n", { status: 409 });
       }
       await app.webhooks.receive({
@@ -78,7 +90,7 @@ export default {
 };
 
 // A client for one repository, that can do no more than comment on its pull requests unless it is given more.
-async function client(app: App, installationId: number, repository: string, more?: { contents?: "write"; checks?: "write" }) {
+async function client(app: App, installationId: number, repository: string, more?: { contents?: "write"; checks?: "write"; issues?: "write" }) {
   const options = {
     type: "installation",
     installationId,
@@ -156,6 +168,59 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
     console.error(error);
   }
   return true;
+}
+
+/** Open the pull request for an issue about the directions, or say there why there is none. */
+async function propose(app: App, { issue, outcome }: Answer, env: Env): Promise<boolean> {
+  const target = { owner: env.OWNER, repo: env.DIRECTIONS };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo, { issues: "write", contents: "write" });
+  if ("failure" in outcome) {
+    const body = `No pull request was opened for this: ${outcome.failure}.`;
+    await github.rest.issues.createComment({ ...target, issue_number: issue, body });
+    return true;
+  }
+  const { head, title, body, author, files } = outcome.draft;
+  const allowed = /^(AGENTS|README|directions\/[\w/-]+)\.md$/;
+  if (!files.length || !files.every(({ path }) => allowed.test(path))) throw new Error("not only directions");
+  // Somebody was faster, or this is sent for the second time.
+  if (await hasPullRequest(github, target, issue)) return true;
+  const branch = `${issue}-${DIRECTION}`;
+  const ref = `heads/${branch}`;
+  const { data: found } = await github.rest.git.listMatchingRefs({ ...target, ref });
+  // Without a pull request it is what an attempt that failed halfway left behind.
+  if (found.some((one) => one.ref === `refs/${ref}`)) await github.rest.git.deleteRef({ ...target, ref });
+  await github.rest.git.createRef({ ...target, ref: `refs/${ref}`, sha: head });
+  await github.graphql(
+    `mutation ($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`,
+    {
+      input: {
+        branch: { repositoryNameWithOwner: `${target.owner}/${target.repo}`, branchName: branch },
+        expectedHeadOid: head,
+        message: { headline: title, body: `Co-Authored-By: ${author}` },
+        fileChanges: { additions: files.map(({ path, contents }) => ({ path, contents })) },
+      },
+    },
+  );
+  const { data: repository } = await github.rest.repos.get(target);
+  const base = repository.default_branch;
+  const { data: pull } = await github.rest.pulls.create({ ...target, head: branch, base, title, body });
+  await settled(github.rest.issues.addLabels({ ...target, issue_number: pull.number, labels: [DIRECTION] }));
+  return true;
+}
+
+/** Whether a pull request closes the issue, or was meant to and has been closed itself. */
+async function hasPullRequest(github: Octokit, target: { owner: string; repo: string }, issue: number) {
+  const query = `query ($owner: String!, $repo: String!, $issue: Int!) {
+    repository(owner: $owner, name: $repo) { issue(number: $issue) {
+      closedByPullRequestsReferences(first: 1, includeClosedPrs: true) { totalCount }
+    } }
+  }`;
+  interface Found {
+    repository: { issue: { closedByPullRequestsReferences: { totalCount: number } } };
+  }
+  const { repository } = await github.graphql<Found>(query, { ...target, issue });
+  return repository.issue.closedByPullRequestsReferences.totalCount > 0;
 }
 
 // What was posted is there: a failure after it must not make the server send it again.
@@ -236,6 +301,19 @@ function createApp(env: Env): App {
     if (!labels.some((label) => label && STAGES.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
     await askReview(github, repository.name, pull, { language: null, message: "" });
+  });
+
+  // An issue that asks for a change of the directions gets a pull request without being asked for one,
+  // unless somebody is at it. Labels given while an issue is opened arrive as `labeled` too.
+  app.webhooks.on("issues.labeled", async ({ payload }) => {
+    const { repository, issue, label, installation } = payload;
+    if (!installation || repository.owner.login !== env.OWNER || repository.name !== env.DIRECTIONS) return;
+    if (label?.name !== DIRECTION || issue.state !== "open" || issue.assignees.length) return;
+    const target = { owner: env.OWNER, repo: repository.name };
+    const github = await client(app, installation.id, target.repo, { issues: "write" });
+    if (await hasPullRequest(github, target, issue.number)) return;
+    await env.REQUESTS.send(JSON.stringify({ issue: issue.number }), { contentType: "text" });
+    await github.rest.reactions.createForIssue({ ...target, issue_number: issue.number, content: "eyes" });
   });
 
   // The answer to a point of a review.

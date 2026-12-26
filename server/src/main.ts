@@ -5,6 +5,7 @@
 //                                     review one pull request and print it, posting nothing
 //   ffl-reviewbot OWNER/NAME N apply COMMENT
 //                                     print the commit for a comment of a review, committing nothing
+//   ffl-reviewbot issue N             print the pull request for an issue about the directions, opening none
 //
 // It needs no access to GitHub beyond what is public: the worker posts what it hands over.
 
@@ -12,6 +13,7 @@ import { join } from "node:path";
 import { sign } from "@octokit/webhooks-methods";
 import { z } from "zod";
 import { accept, type Commit } from "./accept.ts";
+import { type Draft, propose } from "./directions.ts";
 import { remove } from "./lean.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
@@ -26,6 +28,9 @@ const Request = z.object({
 });
 type Request = z.infer<typeof Request>;
 
+/** The other thing it puts there: an issue about the directions that wants a pull request. */
+const Issue = z.object({ issue: z.int().positive() });
+
 /** What the worker takes at `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
@@ -36,6 +41,12 @@ interface Result {
   /** The check that shows how far a review is. */
   check?: number;
   outcome: { started: true } | { review: Review } | { commit: Commit } | { failure: string };
+}
+
+/** What the worker takes there for an issue about the directions. */
+interface Answer {
+  issue: number;
+  outcome: { draft: Draft } | { failure: string };
 }
 
 const STATE = "/state";
@@ -97,7 +108,7 @@ async function queue(action: "pull" | "ack", data: object): Promise<Message[]> {
 }
 
 /** Returns whether it is settled: a commit is refused if the pull request has moved on. */
-async function handOver(result: Result): Promise<boolean> {
+async function handOver(result: Result | Answer): Promise<boolean> {
   const body = JSON.stringify(result);
   const headers = { "X-Signature-256": await sign(setting("RESULTS_SECRET"), body) };
   for (const wait of [5, 20, 80, 0]) {
@@ -111,6 +122,24 @@ async function handOver(result: Result): Promise<boolean> {
     }
   }
   return true;
+}
+
+/** What to tell whoever asked. */
+function failure(error: unknown): { failure: string } {
+  // The details of anything unexpected may show this machine, so they stay in its log.
+  if (!(error instanceof Refused)) console.error(error);
+  return { failure: error instanceof Refused ? error.message : "something went wrong" };
+}
+
+async function answer(issue: number, attempts: number): Promise<void> {
+  let outcome: Answer["outcome"];
+  try {
+    if (attempts > 2) throw new Refused("it was interrupted twice");
+    outcome = { draft: await propose(STATE, issue) };
+  } catch (error) {
+    outcome = failure(error);
+  }
+  await handOver({ issue, outcome });
 }
 
 async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
@@ -127,9 +156,7 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
           ? { commit: await accept(STATE, repo, pr, wanted.apply) }
           : { review: await review(STATE, repo, pr, wanted.review) };
     } catch (error) {
-      // The details of anything unexpected may show this machine, so they stay in its log.
-      if (!(error instanceof Refused)) console.error(error);
-      outcome = { failure: error instanceof Refused ? error.message : "something went wrong" };
+      outcome = failure(error);
     }
     if (await handOver({ repository, pr, ...about, outcome })) return;
     log("the pull request has moved on");
@@ -145,7 +172,8 @@ async function serve(): Promise<never> {
     try {
       const messages = await queue("pull", pull);
       for (const { body, attempts, lease_id } of messages) {
-        await work(Request.parse(JSON.parse(body)), attempts);
+        const request = z.union([Issue, Request]).parse(JSON.parse(body));
+        await ("issue" in request ? answer(request.issue, attempts) : work(request, attempts));
         await queue("ack", { acks: [{ lease_id }], retries: [] });
       }
       if (!messages.length) await Bun.sleep(PAUSE);
@@ -162,6 +190,10 @@ if (import.meta.main) {
     await using _ = await lock();
     // What an interrupted run left behind.
     await remove(join(STATE, "jobs"));
+    if (repo === "issue") {
+      console.log(JSON.stringify(await propose(STATE, Number(pr)), null, 2));
+      process.exit(0);
+    }
     if (repo) {
       const result =
         language === "apply"

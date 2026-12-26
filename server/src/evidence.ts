@@ -36,6 +36,20 @@ export async function reviewComment(repo: string, id: number) {
   return { file: data.path, line: data.line ?? data.original_line ?? null, text: data.body };
 }
 
+/** An issue, with the comments of those who belong to the project: anybody can write the others. */
+export async function issue(repo: string, number: number) {
+  const [owner, name] = repo.split("/") as [string, string];
+  const target = { owner, repo: name, issue_number: number };
+  const [{ data }, comments] = await Promise.all([
+    github.rest.issues.get(target),
+    github.paginate(github.rest.issues.listComments, { ...target, per_page: 100 }),
+  ]);
+  const discussion = comments
+    .filter((c) => ["OWNER", "MEMBER", "COLLABORATOR"].includes(c.author_association) && c.user?.type !== "Bot")
+    .map((c) => ({ author: c.user?.login, text: c.body }));
+  return { open: data.state === "open", evidence: { title: data.title, description: data.body, discussion } };
+}
+
 /** Links become plain files, and what a model would take for its own configuration goes. */
 const PLAIN = ["-c", "core.symlinks=false", "-c", "advice.detachedHead=false"];
 
@@ -43,6 +57,15 @@ async function dropConfiguration(directory: string): Promise<void> {
   const names = ["CLAUDE.md", "CLAUDE.local.md", ".claude", ".codex", ".git"];
   const either = names.flatMap((name, i) => [...(i ? ["-o"] : []), "-name", name]);
   await run(["find", directory, "(", ...either, ")", "-prune", "-exec", "rm", "-rf", "{}", "+"], { timeout: 60 });
+}
+
+/** Copy a project of ours as it is on main, and return the commit. */
+export async function copy(name: string, target: string): Promise<string> {
+  const url = `https://github.com/${settings.owner}/${name}`;
+  await git([...PLAIN, "clone", "--quiet", "--depth=1", "-c", "core.symlinks=false", url, target]);
+  const head = await git(["-C", target, "rev-parse", "HEAD"]);
+  await dropConfiguration(target);
+  return head.trim();
 }
 
 /** Lay out the workspace, and return the diff. */
@@ -68,13 +91,6 @@ export async function collect(
   await mkdir(join(workspace, "deps"));
   const present = new Set([project.library, ...(await readdir(join(project.path, ".lake/packages")))]);
   const missing = settings.siblings.filter((name) => !present.has(name));
-  await Promise.all(
-    missing.map(async (name) => {
-      const target = join(workspace, "siblings", name);
-      const url = `https://github.com/${settings.owner}/${name}`;
-      await git([...PLAIN, "clone", "--quiet", "--depth=1", "-c", "core.symlinks=false", url, target]);
-      await dropConfiguration(target);
-    }),
-  );
+  await Promise.all(missing.map((name) => copy(name, join(workspace, "siblings", name))));
   return diff;
 }

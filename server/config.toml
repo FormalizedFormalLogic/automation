@@ -29,6 +29,12 @@ repairs = 2
 changed_lines = 100
 repairs = 2
 
+[directions]
+# The repository of the directions, and the same for a change to them that an issue asks for.
+repository = "automation"
+changed_lines = 200
+repairs = 2
+
 [limits]
 # In seconds: building the pull request, one check, one answer of the model, and the whole review.
 build = 1500
@@ -39,6 +45,8 @@ job = 5400
 [model.claude]
 adapter = "claude"
 name = "claude-opus-5-6"
+author = "Claude <noreply@anthropic.com>"
 
 [model.codex]
 adapter = "codex"
+author = "Codex <noreply@openai.com>"
