@@ -55,6 +55,21 @@ Any other issue is a theorem and takes two:
 - **Size has to be paid for by use.** Someone maintains every line that lands. If the bulk of a development serves no result that anybody will use, submit the part that does, on its own. A large addition says in its body what it is for.
 - **Never push to `main`.** Never force-push over commits that are not yours. On a branch you did not create, use `--force-with-lease` against the tip you observed.
 
+## Draft and ready
+
+**Open every pull request as a draft** (`gh pr create --draft`), with its [label](#labels), and mark it ready (`gh pr ready <n>`) only once you are satisfied with it. Marking it ready says that you would merge it as it stands. It also starts the [automated review](#review) of a pull request labelled `statement-formalized` or `proof-formalized`, and a review of unfinished work is wasted.
+
+Before marking it ready:
+
+- the work is complete, and title, body and [label](#labels) describe what is there now;
+- [the checks](#before-marking-a-pull-request-ready) pass, in CI too;
+- you have gone through [your own diff](#reviewing-your-own-diff) as it is now, and acted on what you found;
+- nothing is left that you already know you will change. If you need a decision to go on, ask in the thread and leave it a draft.
+
+**After that, push only what answers the review.** Pushing starts no new automated review. If the pull request needs more than that, such as another definition or a different approach, turn it back into a draft (`gh pr ready <n> --undo`) and mark it ready again when it is done, which has it reviewed anew.
+
+The exception is the pull request of the `update-deps` workflow, which is opened ready because it merges itself.
+
 ## Pull request titles
 
 Pull requests are squash-merged, so the title becomes the commit on `main`. Issue titles follow the same rules.
@@ -113,7 +128,7 @@ In the text of issues, pull requests and comments, write mathematics in TeX and 
 - The pull request body says that an AI agent wrote it.
 - An agent working from a session links that session in a comment on the pull request.
 
-## Before opening a pull request
+## Before marking a pull request ready
 
 Run the checks; CI repeats them.
 
@@ -126,7 +141,7 @@ just mk-all                    # the root module is up to date
 
 ## Reviewing your own diff
 
-A green build says that the proofs are correct. It does not say that the statements are right, that the material is new, or that it is in the right place. Before opening the pull request, go through the diff as if someone else had written it: someone who shares your blind spots, and whose docstrings sound equally convincing when they are wrong. Check the substance by reading definitions and searching, not by whether it looks right.
+A green build says that the proofs are correct. It does not say that the statements are right, that the material is new, or that it is in the right place. Before marking the pull request ready, go through the diff as if someone else had written it: someone who shares your blind spots, and whose docstrings sound equally convincing when they are wrong. Check the substance by reading definitions and searching, not by whether it looks right.
 
 Repeat this for declarations added or changed while answering review.
 
@@ -169,7 +184,9 @@ Do the docstrings say what the statements say? Are the important results cited? 
 
 ## Review
 
-Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review, which anyone with write access starts by commenting `@ffl-automaton review` on a line of its own: it only raises points, as described in [review.md](./review.md). Its points are answered like any other finding.
+Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review: it only raises points, as described in [review.md](./review.md). Its points are answered like any other finding.
+
+The automated review starts by itself when a pull request labelled `statement-formalized` or `proof-formalized` is [marked ready](#draft-and-ready), and looks at the latest commit. For any other pull request, or for another look after changes, anyone with write access starts it by commenting `@ffl-automaton review` on a line of its own.
 
 ### Answering a review
 
@@ -192,11 +209,18 @@ Reviews carry a verdict and findings anchored to lines, from AI agents and from 
 
 ## Labels
 
+**Every pull request carries the label that describes it**, given when it is opened (`gh pr create --draft --label proof-formalized`). The automated review goes by the labels: without `statement-formalized` or `proof-formalized`, the statement or proof of a theorem is not reviewed when it is marked ready, and nothing reports that the label is missing.
+
+- **Choose by what the diff does**, not by what the issue is about, and change the label when the content changes.
+- **A pull request that proves a theorem is `proof-formalized`**, also when the statement never landed as an `axiom` before, and when the definitions it needs come with it. `definition only` is for definitions with nothing beyond their minor lemmas.
+- **Look at it before marking the pull request ready**: `gh pr view <n> --json labels`.
+- **If none of the labels below fits**, leave the pull request without one instead of taking the nearest. If one fits but the project does not have it, tell the user.
+
 | label | meaning |
 | --- | --- |
 | `definition only` | a definition and its minor lemmas; one pull request |
 | `statement-formalized` | stage 1 of a theorem |
-| `proof-formalized` | stage 2 of a theorem |
+| `proof-formalized` | stage 2 of a theorem, or a theorem proved without a stage 1 |
 | `open-problem` | an issue proposing an open problem, to be stated with `open_problem` |
 | `refactor` | reorganizes existing code; no new mathematics |
 | `infrastructure` | no mathematics |

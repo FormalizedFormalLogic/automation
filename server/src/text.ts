@@ -41,7 +41,7 @@ export const WORDS = {
     checked: "Checked by Lean: the project builds with this change.",
     demonstrated: "Checked by Lean:",
     patch: "The change",
-    accept: "Reply `@ffl-automaton apply` to a point to have it done, built and committed.",
+    accept: "If this is OK, reply `@ffl-automaton apply` to have it done, built and committed.",
   },
   ja: {
     language: "Japanese",
@@ -53,7 +53,7 @@ export const WORDS = {
     checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
     demonstrated: "Lean で確認済み：",
     patch: "変更内容",
-    accept: "指摘に `@ffl-automaton apply` と返信すると，変更を当て，ビルドを確かめてからコミットします．",
+    accept: "OK なら `@ffl-automaton apply` と返信してください．変更を当て，ビルドを確かめてからコミットします．",
   },
 } as const;
 
@@ -153,7 +153,7 @@ export function writeUp({ record, head, model, language, request, problem, point
   for (const [index, point] of points.entries()) {
     const lines = shown.get(point.file);
     const { start_line: first, line: last } = point;
-    const parts = [`**\`${point.kind}\`** ${tame(point.comment.trim())}`];
+    const parts = [`**${point.kind}** ${tame(point.comment.trim())}`];
     if (point.checked && point.edits.length) {
       // Not as suggestions of GitHub: those are committed without a build.
       parts.push(brief(fenced(patch(point.edits, read), "diff"), words.patch), words.checked);
@@ -167,20 +167,21 @@ export function writeUp({ record, head, model, language, request, problem, point
       loose.push(`\`${point.file.replaceAll("`", "")}:${last}\`\n\n${body}`);
       continue;
     }
+    // An answer leaves nothing to do.
+    const hint = point.kind === "answer" ? "" : `<sub>${words.accept}</sub>\n\n`;
     const range = first < last && covers(lines, first, last);
     comments.push({
       path: point.file,
       line: last,
       side: "RIGHT",
       ...(range && { start_line: first, start_side: "RIGHT" as const }),
-      body: `${body}\n\n${marker(record, index)}`,
+      body: `${body}\n\n${hint}${marker(record, index)}`,
     });
   }
   const count = points.length;
   const answers = request ? `<br>In answer to [this request](${request})` : "";
   const body = [
     words[count === 0 ? "none" : count === 1 ? "one" : "some"].replace("{}", String(count)),
-    ...(comments.length ? [words.accept] : []),
     ...loose,
     ...(problem ? [words.unavailable.replace("{}", tame(problem))] : []),
     // In English in every language, like the kinds of the points.

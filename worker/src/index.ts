@@ -12,15 +12,15 @@ type Language = "en" | "ja";
 interface Wanted {
   repository: string;
   pr: number;
-  /** A review, or the change that a comment of a review proposes. */
-  wanted: { review: { language: Language; comment: number; message: string } } | { apply: number };
+  /** A review, with the comment that asked for it if one did, or the change that a comment of a review proposes. */
+  wanted: { review: { language: Language; comment?: number; message: string } } | { apply: number };
 }
 
 /** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
   pr: number;
-  /** The comment that was accepted, or else the one that asked for a review. */
+  /** The comment that was accepted, or else the one that asked for a review, if one did. */
   comment?: number;
   request?: number;
   outcome:
@@ -38,6 +38,9 @@ export interface Env {
   RESULTS_SECRET: string;
   REQUESTS: Queue<string>;
 }
+
+/** The labels of a pull request that lands the statement or the proof of a theorem. */
+const STAGES = ["statement-formalized", "proof-formalized"];
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -99,7 +102,8 @@ async function post(app: App, { repository, pr, comment, request, outcome }: Res
       await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
     } else {
       const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
-      const body = `The review asked for [here](${link}) could not be done: ${outcome.failure}.`;
+      const which = request ? `The review asked for [here](${link})` : "The automatic review";
+      const body = `${which} could not be done: ${outcome.failure}.`;
       await github.rest.issues.createComment({ ...target, issue_number: pr, body });
     }
     return true;
@@ -179,6 +183,18 @@ function createApp(env: Env): App {
     const { language, message } = asked;
     await ask({ repository: target.repo, pr: issue.number, wanted: { review: { language, comment: comment.id, message } } });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
+  });
+
+  // A formalization that is ready is reviewed without being asked for. Labels given while a pull request is
+  // opened arrive as `labeled` too, so `opened` would only repeat them. Labelling takes rights of its own.
+  app.webhooks.on(["pull_request.labeled", "pull_request.ready_for_review"], async ({ payload }) => {
+    const { repository, pull_request: pull, installation } = payload;
+    if (!installation || repository.owner.login !== env.OWNER) return;
+    if (!env.REPOSITORIES.includes(repository.name)) return;
+    if (pull.state !== "open" || pull.draft) return;
+    const labels = payload.action === "labeled" ? [payload.label] : pull.labels;
+    if (!labels.some((label) => label && STAGES.includes(label.name))) return;
+    await ask({ repository: repository.name, pr: pull.number, wanted: { review: { language: "en", message: "" } } });
   });
 
   // The answer to a point of a review.

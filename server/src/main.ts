@@ -22,7 +22,7 @@ import { Language, type Review } from "./text.ts";
 const Request = z.object({
   repository: z.string(),
   pr: z.int().positive(),
-  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int(), message: z.string() }) }), z.object({ apply: z.int() })]),
+  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string() }) }), z.object({ apply: z.int() })]),
 });
 type Request = z.infer<typeof Request>;
 
@@ -30,7 +30,7 @@ type Request = z.infer<typeof Request>;
 interface Result {
   repository: string;
   pr: number;
-  /** The comment that was accepted, or else the one that asked for a review. */
+  /** The comment that was accepted, or else the one that asked for a review, if one did. */
   comment?: number;
   request?: number;
   outcome: { review: Review } | { commit: Commit } | { failure: string };

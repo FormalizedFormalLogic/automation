@@ -185,7 +185,7 @@ export async function withModel<T>(use: (model: Model, name: string) => Promise<
 /** What is wanted of a review. */
 export interface Wish {
   language: Language;
-  /** The comment that asks for it. */
+  /** The comment that asks for it, if one does. */
   comment?: number;
   /** What it says besides. */
   message?: string;
