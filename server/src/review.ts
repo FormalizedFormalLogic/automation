@@ -61,6 +61,8 @@ export interface Tools {
   /** Throws `LeanError` if the change does not build. */
   check(finding: Finding): Promise<void>;
   language: Language;
+  /** What the maintainer who asked said besides. */
+  message: string;
   /** Whether Lean can be used. */
   lean: boolean;
 }
@@ -83,10 +85,10 @@ export async function settle(finding: Finding, tools: Tools, repairs = settings.
 
 export async function findPoints(tools: Tools): Promise<Point[]> {
   const deadline = Date.now() + settings.limits.job * 1000;
-  const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.lean), Findings);
+  const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message, tools.lean), Findings);
   log(`${findings.length} candidates`);
   if (!findings.length) return [];
-  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.lean), Verdicts);
+  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message, tools.lean), Verdicts);
   for (const verdict of verdicts) log(`verdict ${JSON.stringify(verdict)}`);
   const points: Point[] = [];
   for (const finding of select(findings, verdicts)) {
@@ -180,18 +182,30 @@ export async function withModel<T>(use: (model: Model, name: string) => Promise<
   throw new Refused("no model gave an answer");
 }
 
+/** What is wanted of a review. */
+export interface Wish {
+  language: Language;
+  /** The comment that asks for it. */
+  comment?: number;
+  /** What it says besides. */
+  message?: string;
+}
+
 /** Review a pull request, and return what to post. */
-export async function review(state: string, repo: string, pr: number, language: Language): Promise<Review> {
+export async function review(state: string, repo: string, pr: number, wish: Wish): Promise<Review> {
+  const { language, comment, message = "" } = wish;
+  const request = comment ? `https://github.com/${repo}/pull/${pr}#issuecomment-${comment}` : null;
   return opened(state, repo, pr, async (pull) => {
     const { name: record, head, problem } = pull;
     const outcome = await withModel(async (model, name): Promise<Outcome> => {
       const points = await findPoints({
         language,
+        message,
         lean: !problem,
         ask: (prompt, schema) => pull.ask(model, prompt, schema),
         check: async (finding) => void (await pull.check(finding, settings.points.changed_lines)),
       });
-      return { record, head, model: name, language, problem, points };
+      return { record, head, model: name, language, request, problem, points };
     });
     await Bun.write(join(state, "records", `${record}.json`), JSON.stringify(outcome, null, 1));
     return writeUp(outcome, pull.diff, pull.read);

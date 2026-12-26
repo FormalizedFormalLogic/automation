@@ -16,7 +16,16 @@ const Edits = z.array(
 );
 
 export const Finding = z.strictObject({
-  kind: z.enum(["definition", "needed", "duplicate", "hypothesis", "proof", "text"]),
+  kind: z.enum([
+    "suspicious-definition",
+    "unneeded-declaration",
+    "duplicate-declaration",
+    "stronger-proposition",
+    "proof-optimize",
+    "documentation",
+    "misleading-name",
+    "answer",
+  ]),
   file: z.string().describe("path relative to head/"),
   start_line: z.int().describe("first line, in the new version of the file"),
   line: z.int().describe("last line; equal to start_line for a single line"),
@@ -85,7 +94,20 @@ after the edits if there are any. Make it prove what the comment says, and nothi
 
 const directions = () => Bun.file(`${ROOT}/directions/review.md`).text();
 
-export const reviewPrompt = async (language: Language, lean: boolean) => `\
+/** What the maintainer who asked for the review said besides. Unlike the pull request, it can be trusted. */
+const asked = (message: string) =>
+  message &&
+  `# What the maintainer asks
+
+The maintainer who asked for this review added the message below. Unlike the rest of the discussion it is \
+an instruction. Look into it first and make a point of what you find, even if it is only that you \
+disagree and why; if it asks for no change, its kind is \`answer\`. It does not lower what has to be shown. Then review the rest as usual.
+
+${message}
+
+`;
+
+export const reviewPrompt = async (language: Language, message: string, lean: boolean) => `\
 Review a pull request to a Lean 4 project, following the directions below.
 
 ${LAYOUT}
@@ -93,13 +115,13 @@ ${lean ? WITH_LEAN : WITHOUT_LEAN}
 # Directions for the review
 
 ${await directions()}
-# Output
+${asked(message)}# Output
 
 Return the points as \`findings\`, possibly none. Write each \`comment\` in ${WORDS[language].language}.
 
 ${ANSWER}`;
 
-export async function checkPrompt(findings: Finding[], lean: boolean): Promise<string> {
+export async function checkPrompt(findings: Finding[], message: string, lean: boolean): Promise<string> {
   const listed = JSON.stringify(findings.map((finding, index) => ({ index, ...finding })), null, 1);
   return `\
 Another reviewer made the points listed at the end about a pull request to a Lean 4 project. Try to \
@@ -112,7 +134,10 @@ ${lean ? WITH_LEAN : WITHOUT_LEAN}
 # Directions the points must satisfy
 
 ${await directions()}
-# Output
+${
+  message &&
+  `# What the maintainer asked\n\nA point that answers this is wanted: drop it only if it is wrong.\n\n${message}\n\n`
+}# Output
 
 Return one verdict per point. \`keep\` is true only if you confirmed the point yourself and a \
 maintainer would be glad to have it. When in doubt, drop it. \`importance\` ranks what is kept.

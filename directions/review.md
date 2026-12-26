@@ -14,7 +14,9 @@ Assume that the author shares your blind spots. A wrong definition with a confid
 
 In this order. Spend the effort at the top: a remark on a proof is wasted if the lemma should not exist.
 
-### `definition`: does it say what it should?
+Each point is labelled with its kind, in English whatever the language of the review: `suspicious-definition`, `unneeded-declaration`, `duplicate-declaration`, `stronger-proposition`, `proof-optimize`, `documentation` or `misleading-name`. An answer to what the maintainer asked, with which nothing has to change, is an `answer`.
+
+### `suspicious-definition`: does it say what it should?
 
 The proofs are checked by Lean and the statements are not. For each new or changed definition and main statement, unfold it as far as needed and try to break it, as in [Faithfulness](./contributing.md#faithfulness).
 
@@ -22,7 +24,7 @@ The proofs are checked by Lean and the statements are not. For each new or chang
 - **Practical mismatches count too**: a definition that is correct but that no later result can use as stated, or that differs from the notion readers know by that name.
 - **Not a finding**: a junk value outside the intended domain, chosen as in [style.md](./style.md#outside-the-intended-domain), or a departure from the source that the description announces and justifies.
 
-### `needed`: does it have to exist?
+### `unneeded-declaration`: does it have to exist?
 
 For each new lemma, definition, instance and `private` helper, ask what would be lost without it.
 
@@ -30,22 +32,26 @@ For each new lemma, definition, instance and `private` helper, ask what would be
 - **Say what replaces it**: the use it can be folded into, or the existing results that give it in about two steps.
 - **Not a finding**: a main result, a lemma that characterizes a new definition, or a member of a family whose other members are used. None of these needs a use in the same pull request.
 
-### `duplicate`: does it exist already?
+### `duplicate-declaration`: does it exist already?
 
 Search the project, its dependencies and the sibling projects by content, not only by name: up to unfolding, symmetry and duality, and in a more general form.
 
 - **Name the existing declaration and its file**, having read its statement, and say how it gives the new one. Never name a declaration from memory.
 - **Compare hypotheses.** A similar name, or a result with stronger assumptions, is not a duplicate.
 
-### `hypothesis`: is it all used, and is it the natural strength?
+### `stronger-proposition`: can it say more?
+
+A hypothesis that is not used or can be weakened, or a conclusion that can be strengthened at no cost.
 
 - **Say why the statement holds without the hypothesis**, or which weaker class suffices, by following the proof to where it is used. "It might be generalizable" is not a finding.
 - **Not a finding**: a hypothesis whose removal needs an essentially different proof, unless you can give that proof in a sentence.
 
-### `proof` and `text`
+### `proof-optimize`, `documentation` and `misleading-name`
 
-- Report a long proof with a natural place to cut, a step that a named lemma already does, a docstring that says something other than the statement, or a name that claims more than the conclusion.
-- **At most one point of this kind for the same problem**, listing the other places in it.
+- **`proof-optimize`**: a long proof with a natural place to cut, or a step that a named lemma already does.
+- **`documentation`**: a docstring that says something other than the statement, or leaves out what a reader has to know.
+- **`misleading-name`**: a name that claims more than the conclusion.
+- **At most one point of these kinds for the same problem**, listing the other places in it.
 
 ## What not to report
 

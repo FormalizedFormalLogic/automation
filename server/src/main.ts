@@ -1,7 +1,8 @@
 // The server behind the reviews.
 //
 //   ffl-reviewbot                     take requests from the queue, one at a time, for ever
-//   ffl-reviewbot OWNER/NAME N [ja]   review one pull request and print it, posting nothing
+//   ffl-reviewbot OWNER/NAME N [ja [MESSAGE]]
+//                                     review one pull request and print it, posting nothing
 //   ffl-reviewbot OWNER/NAME N apply COMMENT
 //                                     print the commit for a comment of a review, committing nothing
 //
@@ -21,7 +22,7 @@ import { Language, type Review } from "./text.ts";
 const Request = z.object({
   repository: z.string(),
   pr: z.int().positive(),
-  wanted: z.union([z.object({ review: Language }), z.object({ apply: z.int() })]),
+  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int(), message: z.string() }) }), z.object({ apply: z.int() })]),
 });
 type Request = z.infer<typeof Request>;
 
@@ -29,8 +30,9 @@ type Request = z.infer<typeof Request>;
 interface Result {
   repository: string;
   pr: number;
-  /** The comment that was accepted, if this is not about a review. */
+  /** The comment that was accepted, or else the one that asked for a review. */
   comment?: number;
+  request?: number;
   outcome: { review: Review } | { commit: Commit } | { failure: string };
 }
 
@@ -111,7 +113,7 @@ async function handOver(result: Result): Promise<boolean> {
 
 async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
   const repo = `${settings.owner}/${repository}`;
-  const comment = "apply" in wanted ? { comment: wanted.apply } : {};
+  const about = "apply" in wanted ? { comment: wanted.apply } : { request: wanted.review.comment };
   for (let round = 0; ; round++) {
     let outcome: Result["outcome"];
     try {
@@ -126,7 +128,7 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
       if (!(error instanceof Refused)) console.error(error);
       outcome = { failure: error instanceof Refused ? error.message : "something went wrong" };
     }
-    if (await handOver({ repository, pr, ...comment, outcome })) return;
+    if (await handOver({ repository, pr, ...about, outcome })) return;
     log("the pull request has moved on");
   }
 }
@@ -161,7 +163,7 @@ if (import.meta.main) {
       const result =
         language === "apply"
           ? await accept(STATE, repo, Number(pr), Number(comment))
-          : await review(STATE, repo, Number(pr), Language.parse(language ?? "en"));
+          : await review(STATE, repo, Number(pr), { language: Language.parse(language ?? "en"), message: comment });
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
     }

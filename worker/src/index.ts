@@ -13,15 +13,16 @@ interface Wanted {
   repository: string;
   pr: number;
   /** A review, or the change that a comment of a review proposes. */
-  wanted: { review: Language } | { apply: number };
+  wanted: { review: { language: Language; comment: number; message: string } } | { apply: number };
 }
 
 /** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
   pr: number;
-  /** The comment that was accepted, if this is not about a review. */
+  /** The comment that was accepted, or else the one that asked for a review. */
   comment?: number;
+  request?: number;
   outcome:
     | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
     | { commit: { head: string; files: { path: string; contents: string }[] } }
@@ -81,7 +82,7 @@ async function client(app: App, installationId: number, repository: string, cont
   return new Octokit({ auth: token });
 }
 
-async function post(app: App, { repository, pr, comment, outcome }: Result, env: Env): Promise<boolean> {
+async function post(app: App, { repository, pr, comment, request, outcome }: Result, env: Env): Promise<boolean> {
   if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
   const target = { owner: env.OWNER, repo: repository };
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
@@ -97,7 +98,8 @@ async function post(app: App, { repository, pr, comment, outcome }: Result, env:
       const body = `The change could not be made: ${outcome.failure}.`;
       await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
     } else {
-      const body = `The review could not be done: ${outcome.failure}.`;
+      const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
+      const body = `The review asked for [here](${link}) could not be done: ${outcome.failure}.`;
       await github.rest.issues.createComment({ ...target, issue_number: pr, body });
     }
     return true;
@@ -174,7 +176,8 @@ function createApp(env: Env): App {
     const github = await client(app, installation.id, target.repo);
     if (!(await mayWrite(github, target, comment.user.login))) return;
 
-    await ask({ repository: target.repo, pr: issue.number, wanted: { review: asked.language } });
+    const { language, message } = asked;
+    await ask({ repository: target.repo, pr: issue.number, wanted: { review: { language, comment: comment.id, message } } });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
 
@@ -207,9 +210,13 @@ async function mayWrite(github: Octokit, target: { owner: string; repo: string }
 }
 
 // `@ffl-automaton review`, or `@ffl-automaton review ja` for a review in Japanese, and `@ffl-automaton
-// apply` in answer to a point of it. The command stands alone on its line, so that quoting or explaining it does nothing.
-export function command(text: string): { name: string; language: Language } | null {
-  const prose = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "");
-  const match = prose.match(/^[ \t]*@ffl-automaton[ \t]+(review|apply)(?:[ \t]+(en|ja))?[ \t]*\r?$/m);
-  return match?.[1] ? { name: match[1], language: (match[2] ?? "en") as Language } : null;
+// apply` in answer to a point of it. The command stands alone on its line, so that quoting or
+// explaining it does nothing. The rest of the comment is a message to the reviewer.
+export function command(text: string): { name: string; language: Language; message: string } | null {
+  const line = /^[ \t]*@ffl-automaton[ \t]+(review|apply)(?:[ \t]+(en|ja))?[ \t]*\r?$/m;
+  const match = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").match(line);
+  if (!match?.[1]) return null;
+  // A message in the queue has to stay below 128 KB.
+  const message = text.replace(match[0], "").trim().slice(0, 20_000);
+  return { name: match[1], language: (match[2] ?? "en") as Language, message };
 }

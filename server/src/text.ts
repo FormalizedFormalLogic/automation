@@ -33,12 +33,8 @@ export function recordOf(comment: string): { record: string; index: number } | n
 export const WORDS = {
   en: {
     language: "English",
-    definition: "Definition",
-    needed: "Needed?",
-    duplicate: "Duplicate",
-    hypothesis: "Hypothesis",
     proof: "Proof",
-    text: "Text",
+    request: "This review answers [this request]({}).",
     one: "1 point to consider. It is not a verdict.",
     some: "{} points to consider. None is a verdict.",
     none: "Nothing to point out.",
@@ -51,12 +47,8 @@ export const WORDS = {
   },
   ja: {
     language: "Japanese",
-    definition: "定義",
-    needed: "必要？",
-    duplicate: "重複",
-    hypothesis: "仮定",
     proof: "証明",
-    text: "文書",
+    request: "[この依頼]({})に対するレビューです．",
     one: "検討してほしい点が 1 件あります．可否の判定ではありません．",
     some: "検討してほしい点が {} 件あります．可否の判定ではありません．",
     none: "指摘はありません．",
@@ -79,6 +71,8 @@ export interface Outcome {
   head: string;
   model: string;
   language: Language;
+  /** The address of the comment that asked for it, if one did. */
+  request: string | null;
   /** Why Lean could not be used, if it could not. */
   problem: string | null;
   points: Point[];
@@ -155,7 +149,7 @@ const covers = (lines: Set<number> | undefined, first: number, last: number) => 
   return first <= last;
 };
 
-export function writeUp({ record, head, model, language, problem, points }: Outcome, diff: string, read: Read): Review {
+export function writeUp({ record, head, model, language, request, problem, points }: Outcome, diff: string, read: Read): Review {
   const words = WORDS[language];
   const shown = diffLines(diff);
   const comments: Review["comments"] = [];
@@ -163,7 +157,7 @@ export function writeUp({ record, head, model, language, problem, points }: Outc
   for (const [index, point] of points.entries()) {
     const lines = shown.get(point.file);
     const { start_line: first, line: last } = point;
-    const parts = [`**${words[point.kind]}** ${tame(point.comment.trim())}`];
+    const parts = [`**\`${point.kind}\`** ${tame(point.comment.trim())}`];
     if (point.checked && point.edits.length) {
       // Not as suggestions of GitHub: those are committed without a build.
       parts.push(brief(fenced(patch(point.edits, read), "diff"), words.patch), words.checked);
@@ -188,6 +182,7 @@ export function writeUp({ record, head, model, language, problem, points }: Outc
   }
   const count = points.length;
   const body = [
+    ...(request ? [words.request.replace("{}", request)] : []),
     words[count === 0 ? "none" : count === 1 ? "one" : "some"].replace("{}", String(count)),
     ...(comments.length ? [words.accept] : []),
     ...loose,
