@@ -5,8 +5,7 @@
 import { App } from "@octokit/app";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { verify } from "@octokit/webhooks-methods";
-import { parse } from "yaml";
-import reviewerLang from "../../REVIEWER-LANG.yml";
+import languages from "../../REVIEWER-LANG.json";
 
 type Language = "en" | "ja";
 
@@ -43,9 +42,6 @@ export interface Env {
   RESULTS_SECRET: string;
   REQUESTS: Queue<string>;
 }
-
-/** The language of a review, by the author of the pull request. */
-const LANGUAGES = parse(reviewerLang) as Record<string, Language>;
 
 /** The labels of a pull request that lands the statement or the proof of a theorem. */
 const STAGES = ["statement-formalized", "proof-formalized"];
@@ -206,7 +202,7 @@ function createApp(env: Env): App {
   ) => {
     const target = { owner: env.OWNER, repo: repository };
     const { data: check } = await github.rest.checks.create({ ...target, name: "AI review", head_sha: pull.head.sha, status: "queued" });
-    const language = review.language ?? LANGUAGES[pull.user?.login ?? ""] ?? "en";
+    const language = review.language ?? (languages as Record<string, Language>)[pull.user?.login ?? ""] ?? "en";
     await ask({ repository, pr: pull.number, wanted: { review: { ...review, language, check: check.id } } });
   };
 
