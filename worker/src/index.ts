@@ -5,6 +5,7 @@
 import { App } from "@octokit/app";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { verify } from "@octokit/webhooks-methods";
+import languages from "../../REVIEWER-LANG.json";
 
 type Language = "en" | "ja";
 
@@ -35,7 +36,6 @@ interface Result {
 export interface Env {
   OWNER: string;
   REPOSITORIES: string[];
-  JAPANESE: string[];
   APP_ID: string;
   APP_PRIVATE_KEY: string;
   WEBHOOK_SECRET: string;
@@ -196,13 +196,14 @@ function createApp(env: Env): App {
   // Put a review in the queue, with a check on the pull request that shows how far it is.
   const askReview = async (
     github: Octokit,
-    { repository, pr, head }: { repository: string; pr: number; head: string },
+    repository: string,
+    pull: { number: number; head: { sha: string }; user: { login: string } | null },
     review: { language: Language | null; comment?: number; message: string },
   ) => {
     const target = { owner: env.OWNER, repo: repository };
-    const { data: check } = await github.rest.checks.create({ ...target, name: "AI review", head_sha: head, status: "queued" });
-    const language = review.language ?? (env.JAPANESE.includes(repository) ? "ja" : "en");
-    await ask({ repository, pr, wanted: { review: { ...review, language, check: check.id } } });
+    const { data: check } = await github.rest.checks.create({ ...target, name: "AI review", head_sha: pull.head.sha, status: "queued" });
+    const language = review.language ?? (languages as Record<string, Language>)[pull.user?.login ?? ""] ?? "en";
+    await ask({ repository, pr: pull.number, wanted: { review: { ...review, language, check: check.id } } });
   };
 
   app.webhooks.on("issue_comment.created", async ({ payload }) => {
@@ -220,8 +221,7 @@ function createApp(env: Env): App {
 
     const { language, message } = asked;
     const { data: pull } = await github.rest.pulls.get({ ...target, pull_number: issue.number });
-    const about = { repository: target.repo, pr: issue.number, head: pull.head.sha };
-    await askReview(github, about, { language, comment: comment.id, message });
+    await askReview(github, target.repo, pull, { language, comment: comment.id, message });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
 
@@ -235,8 +235,7 @@ function createApp(env: Env): App {
     const labels = payload.action === "labeled" ? [payload.label] : pull.labels;
     if (!labels.some((label) => label && STAGES.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
-    const about = { repository: repository.name, pr: pull.number, head: pull.head.sha };
-    await askReview(github, about, { language: null, message: "" });
+    await askReview(github, repository.name, pull, { language: null, message: "" });
   });
 
   // The answer to a point of a review.
@@ -267,7 +266,7 @@ async function mayWrite(github: Octokit, target: { owner: string; repo: string }
   return data.permission === "admin" || data.permission === "write";
 }
 
-// `@ffl-automaton review`, with `en` or `ja` for a language other than that of the project, and
+// `@ffl-automaton review`, with `en` or `ja` for a language other than that of the author, and
 // `@ffl-automaton apply` in answer to a point of it. The command stands alone on its line, so that quoting or
 // explaining it does nothing. The rest of the comment is a message to the reviewer.
 export function command(text: string): { name: string; language: Language | null; message: string } | null {

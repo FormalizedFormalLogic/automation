@@ -21,5 +21,3 @@ OWNER = "FormalizedFormalLogic"
 APP_ID = "4889477"
 # The projects where reviews are done.
 REPOSITORIES = ["AlphaCentauri", "BetaHydri", "Concatenation", "Foundation", "TertiaStruthionum"]
-# Those reviewed in Japanese unless a request says otherwise. The others are reviewed in English.
-JAPANESE = ["BetaHydri"]

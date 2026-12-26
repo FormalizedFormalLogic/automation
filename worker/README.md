@@ -9,7 +9,7 @@ The side of the automated review that GitHub sees: a Cloudflare Worker at `autom
 - It takes finished reviews at `/results` and posts them under the name of the App, always as a comment, never as an approval or a request for changes.
 - It takes finished changes there too, and commits them to the branch of the pull request, unless that has moved on meanwhile: then the server does it again. Only `.lean` files are accepted.
 
-It alone holds the key of the App. The projects where it does all this, and the language of the reviews, are set in [`wrangler.toml`](wrangler.toml).
+It alone holds the key of the App. The projects where it does all this are listed in [`wrangler.toml`](wrangler.toml), and the languages of the reviews in [`REVIEWER-LANG.json`](../REVIEWER-LANG.json). Both take effect when the worker is deployed.
 
 ## Setup
 
