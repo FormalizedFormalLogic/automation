@@ -34,11 +34,9 @@ export const WORDS = {
   en: {
     language: "English",
     proof: "Proof",
-    request: "This review answers [this request]({}).",
     one: "1 point to consider. It is not a verdict.",
     some: "{} points to consider. None is a verdict.",
     none: "Nothing to point out.",
-    footer: "Automated review by `{}` at {}",
     unavailable: "Lean could not be used, so nothing here is checked: {}",
     checked: "Checked by Lean: the project builds with this change.",
     demonstrated: "Checked by Lean:",
@@ -48,11 +46,9 @@ export const WORDS = {
   ja: {
     language: "Japanese",
     proof: "証明",
-    request: "[この依頼]({})に対するレビューです．",
     one: "検討してほしい点が 1 件あります．可否の判定ではありません．",
     some: "検討してほしい点が {} 件あります．可否の判定ではありません．",
     none: "指摘はありません．",
-    footer: "`{}` による自動レビュー（{}）",
     unavailable: "Lean を使えなかったため，どの指摘も検証されていません：{}",
     checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
     demonstrated: "Lean で確認済み：",
@@ -181,13 +177,14 @@ export function writeUp({ record, head, model, language, request, problem, point
     });
   }
   const count = points.length;
+  const answers = request ? `<br>In answer to [this request](${request})` : "";
   const body = [
-    ...(request ? [words.request.replace("{}", request)] : []),
     words[count === 0 ? "none" : count === 1 ? "one" : "some"].replace("{}", String(count)),
     ...(comments.length ? [words.accept] : []),
     ...loose,
     ...(problem ? [words.unavailable.replace("{}", tame(problem))] : []),
-    `<sub>${words.footer.replace("{}", model).replace("{}", head.slice(0, 7))}</sub>\n${MARKER}`,
+    // In English in every language, like the kinds of the points.
+    `<sub>Automated review by \`${model}\` at ${head.slice(0, 7)}${answers}</sub>\n${MARKER}`,
   ];
   return { commit_id: head, body: body.join("\n\n"), comments };
 }
