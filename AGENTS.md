@@ -5,7 +5,7 @@ This repository holds what the FormalizedFormalLogic projects share for working 
 You are here for one of two reasons:
 
 - **You work in another project that refers to this repository.** Read the next three sections. This repository is read-only for you; what it should say is [proposed as an issue](#proposing-a-change).
-- **You were asked to change these directions**, or work on an issue here that does. Go to [Editing this repository](#editing-this-repository).
+- **You were asked to change these directions.** Go to [Editing this repository](#editing-this-repository).
 
 ## What to read
 
@@ -69,15 +69,15 @@ If they are not available as a local checkout, clone the repository outside this
 A lesson that belongs in the directions is proposed as an issue in this repository, whichever project you work in.
 
 - **Search first**: the directions, and the issues here, open and closed. If the directions already say it, or an issue already proposes it, nothing is needed. If they say only part of it, or contradict it, that is worth an issue.
-- **Say in the issue** what is written now, what happened, and what should change. Give it the label `update-direction`; if you lack the permission to set labels, leave it to the maintainers.
+- **Say in the issue** what is written now, what happened, and what should change. Give it the label `update-direction`, which has the automation of this repository open a pull request for it; if you lack the permission to set labels, leave it to the maintainers. Do not open the pull request yourself.
 - **Do not propose** what concerns one project only, which belongs in the `AGENTS.md` of that project. Preferences and private information of the user stay in your memory: issues here are public.
 
 This is about the directions only. What `contributing.md` says on [what an agent may add](directions/contributing.md#what-an-agent-may-add) still holds for new mathematics and for gaps in CI or infrastructure.
 
 ## Editing this repository
 
-- **Change the directions only when a human asks for it, or an open issue labelled `update-direction` does**, and only as far as asked. A rule you would like to have is a proposal, not an edit: see [Proposing a change](#proposing-a-change).
-- **For an issue labelled `update-direction`, open the pull request without asking first.** Claim the issue as usual. Without the label, wait for a human. Never merge the pull request yourself: merging is where a human decides whether the rule is adopted.
+- **Change the directions only when a human asks for it**, and only as far as asked. A rule you would like to have is a proposal, not an edit: see [Proposing a change](#proposing-a-change).
+- **An issue labelled `update-direction` is worked on by the automation**, which opens a pull request for it without being asked. Leave such an issue alone unless a human gives it to you. Nobody but a human merges the pull request: that is where it is decided whether the rule is adopted.
 - **Put a rule where it belongs**: what holds for all code in `style.md`, what concerns one field in the file of that field, with examples from that field only there. State each rule once and link to it from elsewhere.
 - **Write a rule so that it can be applied**: what to do, why, how to check it, and when it does not hold. Add an example where the wording leaves doubt.
 - **Examples in the general files are neutral**: elementary facts on numbers, sets, lists and orders.
