@@ -19,5 +19,5 @@ enabled = true
 [vars]
 OWNER = "FormalizedFormalLogic"
 APP_ID = "4889477"
-# The projects where the commands work.
-REPOSITORIES = ["AlphaCentauri", "BetaHydri", "Foundation"]
+# The projects where reviews are done.
+REPOSITORIES = ["AlphaCentauri", "BetaHydri", "Concatenation", "Foundation", "TertiaStruthionum"]

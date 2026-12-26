@@ -3,11 +3,12 @@
 The side of the automated review that GitHub sees: a Cloudflare Worker at `automaton.formalizedformallogic.org`.
 
 - It receives the webhooks of the App `ffl-automaton`. When somebody with write access comments `@ffl-automaton review`, it puts a request in the queue `ffl-reviewbot`.
+- It puts a request there by itself when a pull request that is not a draft gets the label `statement-formalized` or `proof-formalized`, and when a draft with one of them is marked ready for review.
 - When they answer a point of a review with `@ffl-automaton apply`, it puts a request for that change in the queue. It works on branches of the project only, not on forks.
 - It takes finished reviews at `/results` and posts them under the name of the App, always as a comment, never as an approval or a request for changes.
 - It takes finished changes there too, and commits them to the branch of the pull request, unless that has moved on meanwhile: then the server does it again. Only `.lean` files are accepted.
 
-It alone holds the key of the App. The projects where the command works are listed in [`wrangler.toml`](wrangler.toml).
+It alone holds the key of the App. The projects where it does all this are listed in [`wrangler.toml`](wrangler.toml).
 
 ## Setup
 
@@ -18,7 +19,7 @@ After `bun install`, logged in to the Cloudflare account that holds the domain:
 3. Set the secrets with `bunx wrangler secret put <name>`:
    - `WEBHOOK_SECRET` and `RESULTS_SECRET`, two different random strings;
    - `APP_PRIVATE_KEY`, a private key of the App. The Workers runtime does not read the format GitHub hands out, so convert it on the way: `openssl pkcs8 -topk8 -nocrypt -in key.pem | bunx wrangler secret put APP_PRIVATE_KEY`.
-4. In the settings of the App, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Issue comment" and "Pull request review comment".
+4. In the settings of the App, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Issue comment", "Pull request" and "Pull request review comment".
 
 ## Changing it
 
