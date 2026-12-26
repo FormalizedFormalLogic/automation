@@ -212,6 +212,7 @@ The automated review starts by itself when a pull request labelled `statement-fo
 **Every pull request carries the label that describes it**, given when it is opened (`gh pr create --draft --label proof-formalized`). The automated review goes by the labels: without `statement-formalized` or `proof-formalized`, the statement or proof of a theorem is not reviewed when it is marked ready, and nothing reports that the label is missing.
 
 - **Choose by what the diff does**, not by what the issue is about, and change the label when the content changes.
+- **A pull request that proves a theorem is `proof-formalized`**, also when the statement never landed as an `axiom` before, and when the definitions it needs come with it. `definition only` is for definitions with nothing beyond their minor lemmas.
 - **Look at it before marking the pull request ready**: `gh pr view <n> --json labels`.
 - **If none of the labels below fits**, leave the pull request without one instead of taking the nearest. If one fits but the project does not have it, tell the user.
 
@@ -219,7 +220,7 @@ The automated review starts by itself when a pull request labelled `statement-fo
 | --- | --- |
 | `definition only` | a definition and its minor lemmas; one pull request |
 | `statement-formalized` | stage 1 of a theorem |
-| `proof-formalized` | stage 2 of a theorem |
+| `proof-formalized` | stage 2 of a theorem, or a theorem proved without a stage 1 |
 | `open-problem` | an issue proposing an open problem, to be stated with `open_problem` |
 | `refactor` | reorganizes existing code; no new mathematics |
 | `infrastructure` | no mathematics |
