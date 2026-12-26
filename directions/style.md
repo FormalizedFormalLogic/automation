@@ -44,9 +44,9 @@ The libraries build with Mathlib's standard linter set and with `autoImplicit` o
 
 ### Generic and specific material
 
-- **Generic material goes to its own module.** A lemma is generic if its statement mentions none of the notions its module is about. It does not belong next to the theorem that first needed it, where nobody will find it and the next file will prove it again.
-- **Generic material is sorted by where it is headed.** What mentions no notion of Foundation goes to the project's Mathlib supplement (`ToMathlib/` or `Vorspiel/`). What is destined for Foundation goes to the place the project reserves for it. A module that straddles the two is split.
-- **The reverse is wrong as well.** A lemma whose hypotheses only make sense for one theorem does not go in a generic module just because its types are generic.
+- **Generic material goes to its own module.** A definition or lemma is generic if its statement mentions none of the notions its module is about, and something outside the construction at hand could plausibly use it. It does not belong next to the theorem that first needed it, where nobody will find it and the next file will prove it again.
+- **Generic material is sorted by where it is headed.** Of what is generic, the part that mentions no notion of Foundation goes to the project's Mathlib supplement (`ToMathlib/` or `Vorspiel/`). Mentioning none is not enough by itself: the supplement is for reuse. What is destined for Foundation goes to the place the project reserves for it. A module that straddles the two is split.
+- **The reverse is wrong as well.** What serves one construction only does not go in a generic module just because its types are generic: neither a lemma whose hypotheses only make sense for one theorem, nor an auxiliary type or order made for one construction, with its instances and lemmas. It stays in the file of that construction. For example, an order on `ℕ × Bool` devised for a single counterexample stays next to the counterexample, while the lexicographic order on a product is generic. To check, name a use elsewhere that is not contrived.
 - **Definitions of related axioms or schemes are kept together**, so that they can be compared. Proofs that they are equivalent go in a file of their own.
 
 ## Reuse
