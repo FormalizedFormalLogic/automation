@@ -13,6 +13,11 @@ custom_domain = true
 queue = "ffl-reviewbot"
 binding = "REQUESTS"
 
+[[rules]]
+type = "Text"
+globs = ["**/*.yml"]
+fallthrough = true
+
 [observability]
 enabled = true
 
