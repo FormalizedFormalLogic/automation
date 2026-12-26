@@ -4,8 +4,8 @@ This repository holds what the FormalizedFormalLogic projects share for working 
 
 You are here for one of two reasons:
 
-- **You work in another project that refers to this repository.** Read the next three sections. This repository is read-only for you.
-- **You were asked to change these directions.** Go to [Editing this repository](#editing-this-repository).
+- **You work in another project that refers to this repository.** Read the next three sections. This repository is read-only for you; what it should say is [proposed as an issue](#proposing-a-change).
+- **You were asked to change these directions**, or work on an issue here that does. Go to [Editing this repository](#editing-this-repository).
 
 ## What to read
 
@@ -47,6 +47,7 @@ From the strongest to the weakest:
 - **Pass the directions on.** A subagent knows only its brief. Tell it which of these files to read, by path, rather than summarizing them: a summary loses the exceptions.
 - **Read them again after your context has been compacted**, before you go on writing code.
 - **Check the diff against them before you finish**: for code, the sections of `style.md` on statements, definitions and proofs; for everything, "Reviewing your own diff" in `contributing.md`. A green build checks almost none of this.
+- **When you save a lesson to your memory, ask whether it belongs in the directions.** Your memory helps only you; the other agents go on making the mistake, and the maintainer has to repeat the correction. A lesson belongs here if it would hold in another project or for another agent, and does not depend on the task at hand. See [Proposing a change](#proposing-a-change).
 - **Do not copy rules into the project** or cite this repository in Lean code. A copy goes stale.
 
 ## Referring to this repository from a project
@@ -63,9 +64,20 @@ If they are not available as a local checkout, clone the repository outside this
 
 **Refer to the repository as a whole**, never to a file or a section inside it, wherever a project mentions it: in documents, scripts, error messages and comments. Where things are in here changes often. The fixed places are this `AGENTS.md`, which leads to the rest, and the workflows and scripts a project calls, listed in `README.md`.
 
+## Proposing a change
+
+A lesson that belongs in the directions is proposed as an issue in this repository, whichever project you work in.
+
+- **Search first**: the directions, and the issues here, open and closed. If the directions already say it, or an issue already proposes it, nothing is needed. If they say only part of it, or contradict it, that is worth an issue.
+- **Say in the issue** what is written now, what happened, and what should change. Give it the label `update-direction`; if you lack the permission to set labels, leave it to the maintainers.
+- **Do not propose** what concerns one project only, which belongs in the `AGENTS.md` of that project. Preferences and private information of the user stay in your memory: issues here are public.
+
+This is about the directions only. What `contributing.md` says on [what an agent may add](directions/contributing.md#what-an-agent-may-add) still holds for new mathematics and for gaps in CI or infrastructure.
+
 ## Editing this repository
 
-- **Change the directions only when a human asks for it**, and only as far as asked. A rule you would like to have is a proposal, not an edit.
+- **Change the directions only when a human asks for it, or an open issue labelled `update-direction` does**, and only as far as asked. A rule you would like to have is a proposal, not an edit: see [Proposing a change](#proposing-a-change).
+- **For an issue labelled `update-direction`, open the pull request without asking first.** Claim the issue as usual. Without the label, wait for a human. Never merge the pull request yourself: merging is where a human decides whether the rule is adopted.
 - **Put a rule where it belongs**: what holds for all code in `style.md`, what concerns one field in the file of that field, with examples from that field only there. State each rule once and link to it from elsewhere.
 - **Write a rule so that it can be applied**: what to do, why, how to check it, and when it does not hold. Add an example where the wording leaves doubt.
 - **Examples in the general files are neutral**: elementary facts on numbers, sets, lists and orders.
