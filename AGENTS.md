@@ -77,7 +77,7 @@ This is about the directions only. What `contributing.md` says on [what an agent
 ## Editing this repository
 
 - **Change the directions only when a human asks for it**, and only as far as asked. A rule you would like to have is a proposal, not an edit: see [Proposing a change](#proposing-a-change).
-- **An issue labelled `update-direction` is worked on by the automation**, which opens a pull request for it without being asked. Leave such an issue alone unless a human gives it to you. Nobody but a human merges the pull request: that is where it is decided whether the rule is adopted.
+- **An issue labelled `update-direction` is worked on by the automation**, which opens a pull request for it, with the same label, without being asked. Leave such an issue alone unless a human gives it to you. Nobody but a human merges the pull request: that is where it is decided whether the rule is adopted.
 - **Put a rule where it belongs**: what holds for all code in `style.md`, what concerns one field in the file of that field, with examples from that field only there. State each rule once and link to it from elsewhere.
 - **Write a rule so that it can be applied**: what to do, why, how to check it, and when it does not hold. Add an example where the wording leaves doubt.
 - **Examples in the general files are neutral**: elementary facts on numbers, sets, lists and orders.
