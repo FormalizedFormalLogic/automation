@@ -65,8 +65,8 @@ export interface Env {
   REQUESTS: Queue<string>;
 }
 
-/** The labels of a pull request that lands the statement or the proof of a theorem. */
-const STAGES = ["statement-formalized", "proof-formalized"];
+/** The labels of a pull request that is reviewed without being asked for. */
+const REVIEWED = ["statement-formalized", "proof-formalized", "refactor"];
 /** The label of an issue that asks for a change of the directions, and of the pull request for it. */
 const DIRECTION = "update-direction";
 /** The branch and the label of the pull request that updates the dependencies of a project. */
@@ -379,15 +379,16 @@ function createApp(env: Env): App {
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
 
-  // A formalization that is ready is reviewed without being asked for. Labels given while a pull request is
-  // opened arrive as `labeled` too, so `opened` would only repeat them. Labelling takes rights of its own.
+  // A formalization or a refactoring that is ready is reviewed without being asked for. Labels given while
+  // a pull request is opened arrive as `labeled` too, so `opened` would only repeat them. Labelling takes
+  // rights of its own.
   app.webhooks.on(["pull_request.labeled", "pull_request.ready_for_review"], async ({ payload }) => {
     const { repository, pull_request: pull, installation } = payload;
     if (!installation || repository.owner.login !== env.OWNER) return;
     if (!env.REPOSITORIES.includes(repository.name)) return;
     if (pull.state !== "open" || pull.draft) return;
     const labels = payload.action === "labeled" ? [payload.label] : pull.labels;
-    if (!labels.some((label) => label && STAGES.includes(label.name))) return;
+    if (!labels.some((label) => label && REVIEWED.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
     await askReview(github, repository.name, pull, { language: null, message: "" });
   });

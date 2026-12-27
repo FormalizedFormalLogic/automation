@@ -3,7 +3,7 @@
 The side of the automated review that GitHub sees: a Cloudflare Worker at `automaton.formalizedformallogic.org`.
 
 - It receives the webhooks of the App `ffl-automaton`. When somebody with write access comments `@ffl-automaton review`, it puts a request in the queue `ffl-reviewbot`.
-- It puts a request there by itself when a pull request that is not a draft gets the label `statement-formalized` or `proof-formalized`, and when a draft with one of them is marked ready for review.
+- It puts a request there by itself when a pull request that is not a draft gets the label `statement-formalized`, `proof-formalized` or `refactor`, and when a draft with one of them is marked ready for review.
 - It shows how far a review is in the check "AI review", on the commit that was the latest when the review was asked for.
 - When they answer a point of a review with `@ffl-automaton apply`, it puts a request for that change in the queue. It works on branches of the project only, not on forks.
 - It takes finished reviews at `/results` and posts them under the name of the App, always as a comment, never as an approval or a request for changes.

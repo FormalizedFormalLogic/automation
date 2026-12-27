@@ -57,7 +57,7 @@ Any other issue is a theorem and takes two:
 
 ## Draft and ready
 
-**Open every pull request as a draft** (`gh pr create --draft`), with its [label](#labels), and mark it ready (`gh pr ready <n>`) only once you are satisfied with it. Marking it ready says that you would merge it as it stands. It also starts the [automated review](#review) of a pull request labelled `statement-formalized` or `proof-formalized`, and a review of unfinished work is wasted.
+**Open every pull request as a draft** (`gh pr create --draft`), with its [label](#labels), and mark it ready (`gh pr ready <n>`) only once you are satisfied with it. Marking it ready says that you would merge it as it stands. It also starts the [automated review](#review) of a pull request labelled `statement-formalized`, `proof-formalized` or `refactor`, and a review of unfinished work is wasted.
 
 Before marking it ready:
 
@@ -186,7 +186,7 @@ Do the docstrings say what the statements say? Are the important results cited? 
 
 Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review: it only raises points, as described in [review.md](./review.md). Its points are answered like any other finding.
 
-The automated review starts by itself when a pull request labelled `statement-formalized` or `proof-formalized` is [marked ready](#draft-and-ready), and looks at the latest commit. For any other pull request, or for another look after changes, anyone with write access starts it by commenting `@ffl-automaton review` on a line of its own.
+The automated review starts by itself when a pull request labelled `statement-formalized`, `proof-formalized` or `refactor` is [marked ready](#draft-and-ready), and looks at the latest commit. For any other pull request, or for another look after changes, anyone with write access starts it by commenting `@ffl-automaton review` on a line of its own.
 
 ### Answering a review
 
@@ -209,7 +209,7 @@ The automated review starts by itself when a pull request labelled `statement-fo
 
 ## Labels
 
-**Every pull request carries the label that describes it**, given when it is opened (`gh pr create --draft --label proof-formalized`). The automated review goes by the labels: without `statement-formalized` or `proof-formalized`, the statement or proof of a theorem is not reviewed when it is marked ready, and nothing reports that the label is missing.
+**Every pull request carries the label that describes it**, given when it is opened (`gh pr create --draft --label proof-formalized`). The automated review goes by the labels: without `statement-formalized`, `proof-formalized` or `refactor`, a pull request is not reviewed when it is marked ready, and nothing reports that the label is missing.
 
 - **Choose by what the diff does**, not by what the issue is about, and change the label when the content changes.
 - **A pull request that proves a theorem is `proof-formalized`**, also when the statement never landed as an `axiom` before, and when the definitions it needs come with it. `definition only` is for definitions with nothing beyond their minor lemmas.
