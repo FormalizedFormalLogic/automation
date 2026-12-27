@@ -14,7 +14,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
 
 /** Lean, or git, rejected something. The message says why. */
-export class LeanError extends Error {}
+export class LeanError extends Error {
+  /** All it said, if the message leaves something out. */
+  output?: string;
+}
 
 export interface Limits {
   build: number;
@@ -29,11 +32,30 @@ const LEAN_TOOLS =
   "exec lean-lsp-mcp --lean-project-path /work --disable-tools " +
   "lean_build,lean_leansearch,lean_loogle,lean_leanfinder,lean_state_search,lean_hammer_premise";
 
-function shorten(output: string): string {
+/** The files are put in place inside the sandbox, where a link left by the project leads nowhere. */
+const AUDIT = `\
+library=$1
+shift
+cp -r /changes/. .
+if [ $# -gt 0 ]; then rm -f -- "$@"; fi
+lake build "$library" --wfail
+cp "$library.lean" /tmp/root
+just mk-all >/dev/null 2>&1 || true
+if ! diff -u /tmp/root "$library.lean"; then
+  cp /tmp/root "$library.lean"
+  echo "error: $library.lean does not import exactly the modules there are; the difference is above"
+  exit 1
+fi
+lake exe forgive "$library" --json /tmp/forgive.json
+python3 -I -c 'import json; exit("sorryAx" in json.load(open("/tmp/forgive.json"))["axiomsUsed"] and "error: sorry is used")'`;
+
+function quiet(output: string): string {
   const noise = ["trace: ", "✔ ", "ℹ "];
   const lines = output.split("\n").filter((line) => !noise.some((mark) => line.startsWith(mark)));
-  return lines.join("\n").trim().slice(-6000);
+  return lines.join("\n").trim();
 }
+
+const shorten = (output: string) => quiet(output).slice(-6000);
 
 export async function git(args: string[], env: Record<string, string> = {}): Promise<string> {
   const { code, stdout, stderr } = await run(["git", ...args], { env, timeout: 600 });
@@ -71,13 +93,18 @@ export class Project {
     return (await git(["-C", this.path, ...args])).trim();
   }
 
-  /** Clone the project and build the commit the pull request starts from, which is returned. */
-  async prepare(pr: number, head: string): Promise<string> {
+  /** Clone the project with a pull request, and return the commit that starts from. */
+  async clone(pr: number, head: string): Promise<string> {
     await mkdir(this.job, { recursive: true });
     await mkdir(this.elan, { recursive: true });
     await git(["clone", "--quiet", `https://github.com/${this.repo}`, this.path]);
     await this.git("fetch", "--quiet", "origin", `pull/${pr}/head`);
-    const base = await this.git("merge-base", "origin/HEAD", head);
+    return this.git("merge-base", "origin/HEAD", head);
+  }
+
+  /** Clone the project and build the commit the pull request starts from, which is returned. */
+  async prepare(pr: number, head: string): Promise<string> {
+    const base = await this.clone(pr, head);
     await this.git("checkout", "--quiet", "--detach", base);
     const place = this.place(["--bind", this.path, "/work"], true);
     await this.run(place, 'just cache\nlake build "$1"', { timeout: this.limits.build, trusted: true });
@@ -93,6 +120,29 @@ export class Project {
     await this.git("checkout", "--quiet", "--detach", head);
     const place = this.place(["--bind", this.path, "/work"]);
     await this.run(place, 'lake build "$1" --wfail', { timeout: this.limits.build });
+  }
+
+  /** Fetch the dependencies that the commit checked out pins, with their caches. Compiles nothing of the project. */
+  async fetchDependencies(): Promise<void> {
+    const place = this.place(["--bind", this.path, "/work"], true);
+    await this.run(place, "just cache", { timeout: this.limits.build, trusted: true });
+  }
+
+  /** Build modules of the dependencies, and the programs of theirs that `audit` runs. */
+  async buildDependencies(modules: string[]): Promise<void> {
+    const place = this.place(["--bind", this.path, "/work"], true);
+    const targets = ["@mathlib/mk_all", "@Forgive/forgive", ...modules.map((name) => `+${name}`)];
+    await this.run(place, 'shift\nlake build "$@"', { timeout: this.limits.build, trusted: true, args: targets });
+  }
+
+  /**
+   * Do what CI does, on the project with the files in the directory `changes` put into it and the
+   * `deleted` ones gone. They stay that way, so that the next time only the rest is built.
+   */
+  async audit(changes: string, deleted: string[]): Promise<void> {
+    await mkdir(changes, { recursive: true });
+    const place = this.place(["--bind", this.path, "/work", "--ro-bind", changes, "/changes"]);
+    await this.run(place, AUDIT, { timeout: this.limits.build, args: deleted });
   }
 
   /**
@@ -152,12 +202,12 @@ export class Project {
   private async run(
     place: string[],
     script: string,
-    { timeout, stdin = "", trusted = false }: { timeout: number; stdin?: string; trusted?: boolean },
+    { timeout, stdin = "", trusted = false, args = [] }: { timeout: number; stdin?: string; trusted?: boolean; args?: string[] },
   ): Promise<void> {
-    const command = [...place, "bash", "-euo", "pipefail", "-c", script, "bash", this.library];
+    const command = [...place, "bash", "-euo", "pipefail", "-c", script, "bash", this.library, ...args];
     try {
       const { code, stdout, stderr } = await run(command, { env: leanEnv(trusted), stdin, timeout });
-      if (code) throw new LeanError(shorten(stdout + stderr));
+      if (code) throw Object.assign(new LeanError(shorten(stdout + stderr)), { output: quiet(stdout + stderr) });
     } catch (error) {
       throw error instanceof TimeoutError ? new LeanError(error.message) : error;
     }

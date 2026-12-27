@@ -13,8 +13,8 @@ type Language = "en" | "ja";
 interface Wanted {
   repository: string;
   pr: number;
-  /** A review, with the comment that asked for it if one did, or the change that a comment of a review proposes. */
-  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number };
+  /** A review, with the comment that asked for it if one did, the change that a comment of a review proposes, or the repair of a dependency bump. */
+  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number } | { repair: { head: string; check: number } };
 }
 
 /** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
@@ -41,6 +41,19 @@ interface Answer {
     | { failure: string };
 }
 
+/** The same for a dependency bump whose checks failed. */
+interface Fixed {
+  repository: string;
+  pr: number;
+  check: number;
+  bump:
+    | { started: true }
+    | { repaired: { head: string; files: { path: string; contents: string }[]; deleted: string[]; summary: string; author: string } }
+    /** There is nothing to repair, and nobody has to know. */
+    | { skipped: string }
+    | { failure: string };
+}
+
 export interface Env {
   OWNER: string;
   DIRECTIONS: string;
@@ -56,6 +69,11 @@ export interface Env {
 const STAGES = ["statement-formalized", "proof-formalized"];
 /** The label of an issue that asks for a change of the directions, and of the pull request for it. */
 const DIRECTION = "update-direction";
+/** The branch and the label of the pull request that updates the dependencies of a project. */
+const BUMP = "update-deps";
+const REPAIR = "refactor: Adapt to the updated dependencies";
+/** A repair that passed on our machine and still fails its checks is repaired again no more often than this. */
+const REPAIRS = 2;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -71,9 +89,14 @@ export default {
     const app = createApp(env);
     try {
       if (results) {
-        const result = JSON.parse(payload) as Result | Answer;
-        const settled = "issue" in result ? await propose(app, result, env) : await post(app, result, env);
-        return settled ? Response.json({}) : new Response("the pull request has moved on\n", { status: 409 });
+        const result = JSON.parse(payload) as Result | Answer | Fixed;
+        const done =
+          "issue" in result
+            ? await propose(app, result, env)
+            : "bump" in result
+              ? await fix(app, result, env)
+              : await post(app, result, env);
+        return done ? Response.json({}) : new Response("the pull request has moved on\n", { status: 409 });
       }
       await app.webhooks.receive({
         id: request.headers.get("X-GitHub-Delivery") ?? "",
@@ -168,6 +191,72 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
     console.error(error);
   }
   return true;
+}
+
+/** Commit the repair of a dependency bump, which then merges itself, or say why there is none. */
+async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): Promise<boolean> {
+  if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
+  const target = { owner: env.OWNER, repo: repository };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo, { contents: "write", checks: "write" });
+  const run = { ...target, check_run_id: check };
+  const say = (body: string) => github.rest.issues.createComment({ ...target, issue_number: pr, body });
+  const conclude = (conclusion: "success" | "neutral", title: string, summary: string) =>
+    settled(github.rest.checks.update({ ...run, conclusion, output: { title, summary } }));
+  if ("started" in bump) {
+    await github.rest.checks.update({ ...run, status: "in_progress" });
+    return true;
+  }
+  if ("skipped" in bump) {
+    await conclude("neutral", "Nothing to repair here", bump.skipped);
+    return true;
+  }
+  if ("failure" in bump) {
+    await say(`The project could not be repaired: ${bump.failure}.`);
+    await conclude("neutral", "The project could not be repaired", bump.failure);
+    return true;
+  }
+  const { head, files, deleted, summary, author } = bump.repaired;
+  const { data: pull } = await github.rest.pulls.get({ ...target, pull_number: pr });
+  if (!isBump(pull)) throw new Error("not a dependency bump");
+  if (pull.state !== "open" || pull.head.sha !== head) {
+    await conclude("neutral", "The repair came too late", "the pull request has moved on");
+    return false;
+  }
+  const paths = [...files.map(({ path }) => path), ...deleted];
+  const inLibrary = (path: string) =>
+    (path === `${repository}.lean` || path.startsWith(`${repository}/`)) && path.endsWith(".lean") && !path.split("/").includes("..");
+  if (!paths.length || !paths.every(inLibrary)) throw new Error("not only files of the library");
+  const { createCommitOnBranch: made } = await github.graphql<{ createCommitOnBranch: { commit: { oid: string } } }>(
+    `mutation ($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`,
+    {
+      input: {
+        branch: { repositoryNameWithOwner: `${target.owner}/${target.repo}`, branchName: pull.head.ref },
+        expectedHeadOid: head,
+        message: { headline: REPAIR, body: `${summary}\n\nCo-Authored-By: ${author}` },
+        fileChanges: {
+          additions: files.map(({ path, contents }) => ({ path, contents })),
+          deletions: deleted.map((path) => ({ path })),
+        },
+      },
+    },
+  );
+  // Usually it is queued since the pull request was opened. GitHub refuses if nothing is required of the
+  // pull request, and merges only once the required checks are green.
+  await settled(
+    github.graphql(
+      `mutation ($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { clientMutationId } }`,
+      { id: pull.node_id },
+    ),
+  );
+  await settled(say(`Repaired in ${made.commit.oid}, by an AI agent. It is merged once the checks are green.\n\n${summary}`));
+  await conclude("success", "Repaired", `in ${made.commit.oid}`);
+  return true;
+}
+
+/** Whether a pull request is the one of the workflow that updates the dependencies, and not from a fork. */
+function isBump(pull: { head: { ref: string; repo: { id: number } | null }; base: { repo: { id: number } }; labels: { name: string }[] }) {
+  return pull.head.ref === BUMP && pull.head.repo?.id === pull.base.repo.id && pull.labels.some(({ name }) => name === BUMP);
 }
 
 /** Open the pull request for an issue about the directions, or say there why there is none. */
@@ -314,6 +403,35 @@ function createApp(env: Env): App {
     if (await hasPullRequest(github, target, issue.number)) return;
     await env.REQUESTS.send(JSON.stringify({ issue: issue.number }), { contentType: "text" });
     await github.rest.reactions.createForIssue({ ...target, issue_number: issue.number, content: "eyes" });
+  });
+
+  // A dependency bump whose checks failed is repaired. Running the failed checks again asks for it again.
+  app.webhooks.on("check_suite.completed", async ({ payload }) => {
+    const { repository, check_suite: suite, installation } = payload;
+    if (!installation || repository.owner.login !== env.OWNER) return;
+    if (!env.REPOSITORIES.includes(repository.name)) return;
+    if (suite.app.slug !== "github-actions" || suite.head_branch !== BUMP) return;
+    if (suite.conclusion !== "failure" && suite.conclusion !== "timed_out") return;
+
+    const target = { owner: env.OWNER, repo: repository.name };
+    const github = await client(app, installation.id, target.repo, { checks: "write" });
+    const { data: pulls } = await github.rest.pulls.list({ ...target, state: "open", head: `${env.OWNER}:${BUMP}` });
+    const pull = pulls.find((one) => isBump(one) && one.head.sha === suite.head_sha);
+    if (!pull) return;
+    // Each workflow has a suite of its own, and several may fail.
+    const name = "AI repair";
+    const { data: runs } = await github.rest.checks.listForRef({ ...target, ref: suite.head_sha, check_name: name });
+    if (runs.check_runs.some(({ status }) => status !== "completed")) return;
+
+    const commits = await github.paginate(github.rest.pulls.listCommits, { ...target, pull_number: pull.number, per_page: 100 });
+    const last = commits.findLastIndex(({ commit }) => !commit.message.startsWith(REPAIR));
+    if (commits.length - 1 - last >= REPAIRS) {
+      const body = "The checks still fail after repeated repairs, so this one is left to a human.";
+      await github.rest.issues.createComment({ ...target, issue_number: pull.number, body });
+      return;
+    }
+    const { data: check } = await github.rest.checks.create({ ...target, name, head_sha: suite.head_sha, status: "queued" });
+    await ask({ repository: target.repo, pr: pull.number, wanted: { repair: { head: suite.head_sha, check: check.id } } });
   });
 
   // The answer to a point of a review.

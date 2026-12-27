@@ -8,7 +8,8 @@ The side of the automated review that GitHub sees: a Cloudflare Worker at `autom
 - When they answer a point of a review with `@ffl-automaton apply`, it puts a request for that change in the queue. It works on branches of the project only, not on forks.
 - It takes finished reviews at `/results` and posts them under the name of the App, always as a comment, never as an approval or a request for changes.
 - It takes finished changes there too, and commits them to the branch of the pull request, unless that has moved on meanwhile: then the server does it again. Only `.lean` files are accepted.
-- When an issue of this repository gets the label `update-direction`, and nobody is assigned and no pull request belongs to it yet, it puts a request for one in the queue. It opens the pull request that comes back, which may change `AGENTS.md`, `README.md` and `directions/` only, with the same label, or says on the issue why there is none. It merges nothing.
+- When a check suite of GitHub Actions fails on the latest commit of the pull request labelled `update-deps`, on the branch of that name, it puts a request for a repair in the queue, and shows how far that is in the check "AI repair". It commits the repair that comes back, which may change the Lean files of the library only, queues the merge, and says on the pull request what was changed. If the checks still fail after two repairs of the same update, it leaves the rest to a human.
+- When an issue of this repository gets the label `update-direction`, and nobody is assigned and no pull request belongs to it yet, it puts a request for one in the queue. It opens the pull request that comes back, which may change `AGENTS.md`, `README.md` and `directions/` only, with the same label, or says on the issue why there is none. It does not merge that one.
 
 It alone holds the key of the App. The projects where it does all this are listed in [`wrangler.toml`](wrangler.toml), and the languages of the reviews in [`REVIEWER-LANG.json`](../REVIEWER-LANG.json). Both take effect when the worker is deployed.
 
@@ -21,7 +22,7 @@ After `bun install`, logged in to the Cloudflare account that holds the domain:
 3. Set the secrets with `bunx wrangler secret put <name>`:
    - `WEBHOOK_SECRET` and `RESULTS_SECRET`, two different random strings;
    - `APP_PRIVATE_KEY`, a private key of the App. The Workers runtime does not read the format GitHub hands out, so convert it on the way: `openssl pkcs8 -topk8 -nocrypt -in key.pem | bunx wrangler secret put APP_PRIVATE_KEY`.
-4. In the settings of the App, give it read and write access to checks, contents, issues and pull requests, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Issues", "Issue comment", "Pull request" and "Pull request review comment".
+4. In the settings of the App, give it read and write access to checks, contents, issues and pull requests, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Check suite", "Issues", "Issue comment", "Pull request" and "Pull request review comment".
 
 ## Changing it
 

@@ -26,7 +26,7 @@ export async function pullRequest(repo: string, pr: number) {
     ...general.map((c) => ({ author: c.user?.login, text: c.body })),
     ...inline.map((c) => ({ author: c.user?.login, file: c.path, line: c.line, text: c.body })),
   ];
-  return { head: pull.head.sha, evidence: { title: pull.title, description: pull.body, discussion } };
+  return { head: pull.head.sha, open: pull.state === "open", evidence: { title: pull.title, description: pull.body, discussion } };
 }
 
 /** A comment on a line of a pull request. */

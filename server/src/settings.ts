@@ -10,6 +10,7 @@ export default settings as {
   siblings: string[];
   points: { total: number; unchecked: number; repairs: number; changed_lines: number };
   accept: { changed_lines: number; repairs: number };
+  repair: { changed_lines: number; rounds: number; alignments: number; build: number; model: number; job: number };
   limits: { build: number; check: number; model: number; job: number };
   model: Record<string, Model>;
 };

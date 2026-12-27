@@ -6,19 +6,22 @@ When a maintainer accepts a point, it makes that change on the pull request as i
 
 For an issue labelled `update-direction` it writes the change to the directions and hands it over to be opened as a pull request. Nothing is compiled for that.
 
+For a pull request labelled `update-deps` whose checks failed, it repairs the project. It builds the dependencies first: if one of them does not build with the new pins, there is nothing to repair here yet. Then it asks the model for changes and does what CI does, over and over, until that passes. After that the model is asked to bring the project in line with what the dependencies have now, which is dropped if it does not pass too. While this goes on, for up to a few hours, reviews wait.
+
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 
-The first reviews a pull request, the second makes the change of a comment of a review, and the third the change to the directions that an issue asks for. They print the result, and post and commit nothing. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
+The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, and the fourth the repair of a dependency update. They print the result, and post and commit nothing. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
 
 ```bash
 docker compose build
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> ja
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> apply <comment>
 docker compose run --rm server issue <n>
+docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> repair
 ```
 
 ## Running it
@@ -40,6 +43,8 @@ A pull request can contain anything, and Lean runs code while it compiles. So Le
 | server | yes | the queue, the handing over, the model |
 | model | yes | its own |
 | Lean on a pull request | none | none |
+
+For a dependency update, the pins on its branch are fetched and the dependencies built with network access, but nothing else of the branch: it is refused if it changes more than the pins, `forgive.yml` and the library, whose code is built like that of any pull request.
 
 The model can only read the workspace, and uses Lean through a socket. The server decides what is "checked by Lean", never the model. A pull request that sets out to deceive this check can: the label helps the reader of a change, and proves nothing about it.
 
