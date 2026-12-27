@@ -41,7 +41,7 @@ export const WORDS = {
     checked: "Checked by Lean: the project builds with this change.",
     demonstrated: "Checked by Lean:",
     patch: "The change",
-    accept: "If this is OK, reply `@ffl-automaton apply` to have it done, built and committed.",
+    accept: "If this is OK, reply `@ffl-automaton apply` to have it done, built and committed. If not, reply `@ffl-automaton reject` with the reason, and later reviews take it into account.",
   },
   ja: {
     language: "Japanese",
@@ -53,7 +53,7 @@ export const WORDS = {
     checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
     demonstrated: "Lean で確認済み：",
     patch: "変更内容",
-    accept: "OK なら `@ffl-automaton apply` と返信してください．変更を当て，ビルドを確かめてからコミットします．",
+    accept: "OK なら `@ffl-automaton apply` と返信してください．変更を当て，ビルドを確かめてからコミットします．不要なら `@ffl-automaton reject 理由` と返信してください．以後のレビューで考慮します．",
   },
 } as const;
 

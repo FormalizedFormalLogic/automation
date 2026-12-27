@@ -184,7 +184,7 @@ Do the docstrings say what the statements say? Are the important results cited? 
 
 ## Review
 
-Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review: it only raises points, as described in [review.md](./review.md). Its points are answered like any other finding.
+Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review: it only raises points, as described in [review.md](./review.md). Its points are for [humans to answer](#answering-the-automated-review).
 
 The automated review starts by itself when a pull request labelled `statement-formalized`, `proof-formalized` or `refactor` is [marked ready](#draft-and-ready), and looks at the latest commit. For any other pull request, or for another look after changes, anyone with write access starts it by commenting `@ffl-automaton review` on a line of its own.
 
@@ -196,6 +196,13 @@ The automated review starts by itself when a pull request labelled `statement-fo
 - **Do not ask for another review while findings are unanswered.** Go through the earlier rounds first. If you tried what was asked and it does not work, say what you tried and where it failed, so that the reviewer can help.
 - **A finding you think is wrong is contested**, with evidence: the declaration, the counterexample, the line of the source. Agreeing with a wrong finding damages the code as much as ignoring a right one.
 - **Contradictory findings are not resolved by satisfying one of them.** Quote both in the thread and say what you propose.
+
+### Answering the automated review
+
+- **An agent does not answer it unless a human tells it to.** It writes nothing in the threads of the automated review, neither a reply nor `@ffl-automaton apply` or `@ffl-automaton reject`, and does not resolve them. What it thinks of a point, and which commit deals with it, it tells the human it works for. The answers show what the maintainers want, and an agent answers under the account of a human, so nobody could tell the two apart.
+- **`@ffl-automaton apply`**, as a reply to a point, has the change made, built and committed.
+- **`@ffl-automaton reject`**, as a reply to a point, resolves the thread, and later reviews in all projects do not raise such a point again. The reason goes after it, on the same line or below. Give one that says when it holds ("lemmas of the public interface stay, even with one use"): without a reason, only practically the same point is left out. To change or withdraw a rejection, edit or delete the reply.
+- **A reason that keeps coming back** belongs in the directions, as an issue in their repository.
 
 ### Checks
 

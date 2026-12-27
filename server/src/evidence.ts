@@ -7,6 +7,7 @@ import { git, type Project } from "./lean.ts";
 import { ROOT } from "./prompts.ts";
 import { run } from "./sandbox.ts";
 import settings from "./settings.ts";
+import { recordOf } from "./text.ts";
 
 /** What was asked for cannot be done, for a reason worth telling whoever asked. */
 export class Refused extends Error {}
@@ -34,6 +35,48 @@ export async function reviewComment(repo: string, id: number) {
   const [owner, name] = repo.split("/") as [string, string];
   const { data } = await github.rest.pulls.getReviewComment({ owner, repo: name, comment_id: id });
   return { file: data.path, line: data.line ?? data.original_line ?? null, text: data.body };
+}
+
+/** A point of an earlier review that a maintainer did not want. */
+interface Rejection {
+  project: string;
+  /** The address of the rejection. */
+  url: string;
+  file: string;
+  point: string;
+  /** Empty if none was given. */
+  reason: string;
+}
+
+const REJECT = /^[ \t]*@ffl-automaton[ \t]+reject\b[ \t]*/m;
+
+/** The points rejected in one project. The comments on GitHub are the only record: to edit one or delete it is to change it. */
+async function rejectionsIn(name: string): Promise<Rejection[]> {
+  const target = { owner: settings.owner, repo: name };
+  const since = `${settings.rejections.since}T00:00:00Z`;
+  const comments = await github.paginate(github.rest.pulls.listReviewCommentsForRepo, { ...target, since, per_page: 100 });
+  const known = new Map(comments.map((c) => [c.id, c]));
+  const found: Rejection[] = [];
+  for (const c of comments) {
+    if (!c.in_reply_to_id || c.user?.type === "Bot" || !REJECT.test(c.body)) continue;
+    // The worker gave the reaction after looking at the rights of the author, but others can give it as well.
+    if (!["OWNER", "MEMBER", "COLLABORATOR"].includes(c.author_association) || !c.reactions?.eyes) continue;
+    const point =
+      known.get(c.in_reply_to_id) ?? (await github.rest.pulls.getReviewComment({ ...target, comment_id: c.in_reply_to_id })).data;
+    if (!recordOf(point.body)) continue;
+    found.push({ project: name, url: c.html_url, file: point.path, point: point.body, reason: c.body.replace(REJECT, "").trim() });
+  }
+  return found;
+}
+
+/** The points rejected in all projects. A review without some of them is better than none. */
+export async function rejections(): Promise<Rejection[]> {
+  const found = await Promise.allSettled(settings.siblings.map(rejectionsIn));
+  return found.flatMap((one, i) => {
+    if (one.status === "fulfilled") return one.value;
+    console.error(`the rejections in ${settings.siblings[i]} could not be read: ${one.reason}`);
+    return [];
+  });
 }
 
 /** An issue, with the comments of those who belong to the project: anybody can write the others. */
