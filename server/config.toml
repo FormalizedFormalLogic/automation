@@ -29,6 +29,10 @@ repairs = 2
 changed_lines = 100
 repairs = 2
 
+[rejections]
+# Points that were rejected are looked for in comments from this day on. There are none before it.
+since = "2026-12-27"
+
 [directions]
 # The repository of the directions, and the same for a change to them that an issue asks for.
 repository = "automation"

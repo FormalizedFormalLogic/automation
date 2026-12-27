@@ -440,19 +440,24 @@ function createApp(env: Env): App {
     const { repository, pull_request: pull, comment, installation } = payload;
     if (!installation || repository.owner.login !== env.OWNER) return;
     if (!env.REPOSITORIES.includes(repository.name)) return;
-    if (pull.state !== "open" || !comment.in_reply_to_id) return;
+    if (!comment.in_reply_to_id) return;
     if (!comment.user || comment.user.type === "Bot") return;
-    if (command(comment.body)?.name !== "apply") return;
+    const name = command(comment.body)?.name;
+    const rejected = name === "reject";
+    if (!rejected && (name !== "apply" || pull.state !== "open")) return;
 
     const target = { owner: env.OWNER, repo: repository.name };
-    const github = await client(app, installation.id, target.repo);
+    // GitHub wants the right to write contents of whoever resolves a thread.
+    const github = await client(app, installation.id, target.repo, rejected ? { contents: "write" } : {});
     if (!(await mayWrite(github, target, comment.user.login))) return;
     const { data: point } = await github.rest.pulls.getReviewComment({ ...target, comment_id: comment.in_reply_to_id });
-    // Only a point of ours can be accepted, and the App cannot commit to a fork.
-    const possible = point.user?.login === "ffl-automaton[bot]" && pull.head.repo?.id === repository.id;
-    if (possible) await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id } });
+    // Only a point of ours can be accepted or rejected, and the App cannot commit to a fork.
+    const possible = point.user?.login === "ffl-automaton[bot]" && (rejected || pull.head.repo?.id === repository.id);
+    if (possible && !rejected) await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id } });
+    // The comment itself is the memory of a rejection. The server takes only those with this reaction.
     const content = possible ? "eyes" : "confused";
     await github.rest.reactions.createForPullRequestReviewComment({ ...target, comment_id: comment.id, content });
+    if (possible && rejected) await resolve(github, target, pull.number, point.id);
   });
 
   return app;
@@ -464,13 +469,15 @@ async function mayWrite(github: Octokit, target: { owner: string; repo: string }
 }
 
 // `@ffl-automaton review`, with `en` or `ja` for a language other than that of the author, and
-// `@ffl-automaton apply` in answer to a point of it. The command stands alone on its line, so that quoting or
-// explaining it does nothing. The rest of the comment is a message to the reviewer.
+// `@ffl-automaton apply` or `@ffl-automaton reject` in answer to a point of it. The command stands alone on its
+// line, so that quoting or explaining it does nothing; only the reason of a rejection may follow it there, which
+// the server reads. The rest of the comment is a message to the reviewer.
 export function command(text: string): { name: string; language: Language | null; message: string } | null {
-  const line = /^[ \t]*@ffl-automaton[ \t]+(review|apply)(?:[ \t]+(en|ja))?[ \t]*\r?$/m;
+  const line = /^[ \t]*@ffl-automaton[ \t]+(?:(review|apply)(?:[ \t]+(en|ja))?[ \t]*|(reject)\b.*)\r?$/m;
   const match = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").match(line);
-  if (!match?.[1]) return null;
+  const name = match?.[1] ?? match?.[3];
+  if (!match || !name) return null;
   // A message in the queue has to stay below 128 KB.
   const message = text.replace(match[0], "").trim().slice(0, 20_000);
-  return { name: match[1], language: (match[2] ?? null) as Language | null, message };
+  return { name, language: (match[2] ?? null) as Language | null, message };
 }

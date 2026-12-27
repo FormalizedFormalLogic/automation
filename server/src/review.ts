@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
-import { collect, pullRequest, Refused } from "./evidence.ts";
+import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
 import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
@@ -123,6 +123,8 @@ async function tryBuild(project: Project, base: string, head: string): Promise<s
 /** A pull request, laid out for a model and built. */
 export interface Pull {
   name: string;
+  /** The directory that the model sees. */
+  workspace: string;
   head: string;
   diff: string;
   /** Why Lean cannot be used, if it cannot. */
@@ -151,6 +153,7 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
     let steps = 0;
     return await use({
       name,
+      workspace,
       head,
       diff,
       problem,
@@ -201,6 +204,7 @@ export async function review(state: string, repo: string, pr: number, wish: Wish
   const request = comment ? `https://github.com/${repo}/pull/${pr}#issuecomment-${comment}` : null;
   return opened(state, repo, pr, async (pull) => {
     const { name: record, head, problem } = pull;
+    await Bun.write(join(pull.workspace, "rejections.json"), JSON.stringify(await rejections(), null, 1));
     const outcome = await withModel(async (model, name): Promise<Outcome> => {
       const points = await findPoints({
         language,

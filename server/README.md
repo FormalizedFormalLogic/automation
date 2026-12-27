@@ -6,6 +6,8 @@ If the machine runs out of memory or time while it builds, that says nothing abo
 
 When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. The change is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
 
+Before each review it collects the points that maintainers rejected with `@ffl-automaton reject`, in all projects, from the comments on GitHub, and gives them to the model with their reasons. Nothing of this is stored here. If a project cannot be read, the log says so and the review goes on without its rejections.
+
 For an issue labelled `update-direction` it writes the change to the directions and hands it over to be opened as a pull request. Nothing is compiled for that.
 
 For a pull request labelled `update-deps` whose checks failed, it repairs the project. It builds the dependencies first: if one of them does not build with the new pins, there is nothing to repair here yet. Then it asks the model for changes and does what CI does, over and over, until that passes. After that the model is asked to bring the project in line with what the dependencies have now, which is dropped if it does not pass too. While this goes on, for up to a few hours, reviews wait.
