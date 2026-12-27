@@ -52,6 +52,10 @@ build = 1500
 check = 600
 model = 1500
 job = 5400
+# When the machine runs out of memory or time, how long to wait before building again, and after how
+# much time lost that way to give up. No review is posted for a build that failed for this reason.
+pause = 300
+patience = 7200
 
 [model.claude]
 adapter = "claude"

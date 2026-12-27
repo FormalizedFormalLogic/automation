@@ -24,6 +24,8 @@ services:
       - seccomp=unconfined
       - systempaths=unconfined
     mem_limit: 28g
+    # If the machine runs out of memory, Lean goes first: it is run again, unlike what else is there.
+    oom_score_adj: 500
     cpus: 8
     pids_limit: 8192
     stop_grace_period: 30s
