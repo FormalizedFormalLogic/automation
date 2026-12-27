@@ -8,6 +8,7 @@
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -36,6 +37,25 @@ async function kills(): Promise<{ all: number; own: number }> {
   const events = await readFile("/sys/fs/cgroup/memory.events", "utf8");
   const count = (name: string) => Number(events.match(new RegExp(`^${name} (\\d+)$`, "m"))![1]);
   return { all: count("oom_kill"), own: count("oom") };
+}
+
+/** What is left to the rest of the machine, and what compiling one module takes, in bytes. */
+const RESERVE = 8 * 2 ** 30;
+const MODULE = 2 * 2 ** 30;
+
+/**
+ * How many modules to compile at once: as many as there are cores, if there is memory for them now, both
+ * on the machine and below the limit of this container. Files that the kernel keeps in memory count as free.
+ */
+async function parallelism(): Promise<number> {
+  const [machine, limit, current, stat] = await Promise.all(
+    ["/proc/meminfo", ...["max", "current", "stat"].map((name) => `/sys/fs/cgroup/memory.${name}`)].map((path) => readFile(path, "utf8")),
+  );
+  const count = (text: string, name: string) => Number(text.match(new RegExp(`^${name}:? +(\\d+)`, "m"))![1]);
+  const cached = count(stat!, "active_file") + count(stat!, "inactive_file");
+  const own = limit!.trim() === "max" ? Infinity : Number(limit) - Number(current) + cached;
+  const free = Math.min(count(machine!, "MemAvailable") * 1024 - RESERVE, own);
+  return Math.max(1, Math.min(availableParallelism(), Math.floor(free / MODULE)));
 }
 
 export const FORBIDDEN =
@@ -191,7 +211,7 @@ export class Project {
     await mkdir(directory, { recursive: true });
     const place = this.view(["--bind", directory, "/socket"]);
     const server = Bun.spawn([...place, "socat", "UNIX-LISTEN:/socket/lean,fork", "SYSTEM:$SERVER"], {
-      env: { PATH, HOME: "/tmp", SERVER: LEAN_TOOLS, ...leanEnv(false) },
+      env: { PATH, HOME: "/tmp", SERVER: LEAN_TOOLS, ...(await leanEnv(false)) },
       stdio: ["ignore", "ignore", "ignore"],
     });
     try {
@@ -235,7 +255,7 @@ export class Project {
       let failure: LeanError;
       let crowded: boolean;
       try {
-        const { code, stdout, stderr } = await run(command, { env: leanEnv(trusted), stdin, timeout });
+        const { code, stdout, stderr } = await run(command, { env: await leanEnv(trusted), stdin, timeout });
         if (!code) return;
         failure = Object.assign(new LeanError(shorten(stdout + stderr)), { output: quiet(stdout + stderr) });
         const after = await kills();
@@ -256,10 +276,11 @@ export class Project {
   }
 }
 
-function leanEnv(trusted: boolean): Record<string, string> {
+async function leanEnv(trusted: boolean): Promise<Record<string, string>> {
   // Lake's artifact cache is kept with the toolchains, so only code from main may fill it. What it
   // holds is copied into the clone, so that nothing later depends on it.
   return {
+    LEAN_NUM_THREADS: String(await parallelism()),
     ELAN_HOME: "/elan",
     LAKE_ARTIFACT_CACHE: String(trusted),
     LAKE_RESTORE_ARTIFACTS: "true",

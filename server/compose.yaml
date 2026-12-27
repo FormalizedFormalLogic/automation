@@ -23,10 +23,12 @@ services:
       - no-new-privileges
       - seccomp=unconfined
       - systempaths=unconfined
-    mem_limit: 28g
+    # What the kernel enforces, whatever Lean does. How much of it to use is decided before each build.
+    # No swap: a build that swaps stalls the whole machine instead of failing.
+    mem_limit: ${MEMORY_LIMIT:?set it in .env, as README.md says}
+    memswap_limit: ${MEMORY_LIMIT}
     # If the machine runs out of memory, Lean goes first: it is run again, unlike what else is there.
     oom_score_adj: 500
-    cpus: 8
     pids_limit: 8192
     stop_grace_period: 30s
 

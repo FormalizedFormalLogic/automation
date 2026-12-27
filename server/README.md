@@ -4,6 +4,8 @@ What does the automated review, in a container on a machine of ours. It takes re
 
 If the machine runs out of memory or time while it builds, that says nothing about the pull request. The server then waits and builds again, and other requests wait with it. No review is posted until the build has succeeded or the code itself was rejected; after two hours lost this way it gives up, and says so in a comment instead. `pause` and `patience` in [`config.toml`](config.toml) set the times.
 
+Before each build it looks at how much memory is free, on the machine and below the limit of the container, and has Lean compile only as many modules at once as fit. What starts on the machine later is not foreseen; for that there is the limit, and the building again.
+
 When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. The change is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
 
 Before each review it collects the points that maintainers rejected with `@ffl-automaton reject`, in all projects, from the comments on GitHub, and gives them to the model with their reasons. Nothing of this is stored here. If a project cannot be read, the log says so and the review goes on without its rejections.
@@ -18,7 +20,7 @@ For a pull request labelled `update-deps` whose checks failed, it repairs the pr
 
 ## Trying it
 
-The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, and the fourth the repair of a dependency update. They print the result, and post and commit nothing. It needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
+The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, and the fourth the repair of a dependency update. They print the result, and post and commit nothing. It needs only `MEMORY_LIMIT` and `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
 
 ```bash
 docker compose build
@@ -31,6 +33,7 @@ docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> repair
 ## Running it
 
 1. Write `.env` in this directory, readable only by its owner, with one `NAME=value` per line:
+   - `MEMORY_LIMIT`, the most memory the container may take, such as `44g` on a machine with 60 GB; without it `docker compose` refuses to do anything;
    - `CLOUDFLARE_ACCOUNT_ID`, `QUEUE_ID`, and `QUEUE_TOKEN`, an API token with the permission to edit queues;
    - `RESULTS_SECRET`, the same as in the [worker](../worker/README.md);
    - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
