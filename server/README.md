@@ -2,6 +2,8 @@
 
 What does the automated review, in a container on a machine of ours. It takes requests from a queue, one at a time. For each it clones and builds the pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
 
+If the machine runs out of memory or time while it builds, that says nothing about the pull request. The server then waits and builds again, and other requests wait with it. No review is posted until the build has succeeded or the code itself was rejected; after two hours lost this way it gives up, and says so in a comment instead. `pause` and `patience` in [`config.toml`](config.toml) set the times.
+
 When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. The change is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
 
 For an issue labelled `update-direction` it writes the change to the directions and hands it over to be opened as a pull request. Nothing is compiled for that.

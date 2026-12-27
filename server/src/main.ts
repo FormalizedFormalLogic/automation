@@ -190,8 +190,8 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
 
 async function serve(): Promise<never> {
   // One request may take its whole time limit and some more; until then nobody else gets it.
-  const longest = Math.max(settings.limits.job, settings.repair.job);
-  const pull = { batch_size: 1, visibility_timeout_ms: longest * 2 * 1000 };
+  const longest = Math.max(settings.limits.job, settings.repair.job) * 2 + settings.limits.patience;
+  const pull = { batch_size: 1, visibility_timeout_ms: longest * 1000 };
   setting("RESULTS_SECRET");
   log("waiting for requests");
   while (true) {

@@ -7,10 +7,11 @@
 // clone, so they start from the same state every time.
 
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Refused } from "./evidence.ts";
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
 
 /** Lean, or git, rejected something. The message says why. */
@@ -22,6 +23,19 @@ export class LeanError extends Error {
 export interface Limits {
   build: number;
   check: number;
+  /** How long to wait before trying again what the machine had no room for, and how much time to lose that way in all. */
+  pause: number;
+  patience: number;
+}
+
+/**
+ * How often the kernel killed a process of this container for want of memory, and how often because
+ * the container was at its own limit. Otherwise it was the machine that had none left.
+ */
+async function kills(): Promise<{ all: number; own: number }> {
+  const events = await readFile("/sys/fs/cgroup/memory.events", "utf8");
+  const count = (name: string) => Number(events.match(new RegExp(`^${name} (\\d+)$`, "m"))![1]);
+  return { all: count("oom_kill"), own: count("oom") };
 }
 
 export const FORBIDDEN =
@@ -77,6 +91,8 @@ export class Project {
   private readonly repo: string;
   private readonly job: string;
   private readonly limits: Limits;
+  /** The time lost to the machine so far, in milliseconds. */
+  private lost = 0;
 
   /** Toolchains are kept in `state`; everything else goes to `job` and ends with the review. */
   constructor(state: string, repo: string, job: string, limits: Limits) {
@@ -107,11 +123,14 @@ export class Project {
     const base = await this.clone(pr, head);
     await this.git("checkout", "--quiet", "--detach", base);
     const place = this.place(["--bind", this.path, "/work"], true);
-    await this.run(place, 'just cache\nlake build "$1"', { timeout: this.limits.build, trusted: true });
+    await this.run(place, 'just cache\nlake build "$1"', { timeout: this.limits.build, trusted: true, known: true });
     return base;
   }
 
-  /** Build the pull request, or throw `LeanError`. */
+  /**
+   * Build the pull request, or throw `LeanError` if that is its own fault. Its checks build it too, on
+   * smaller machines, so running out of memory or time is taken for a fault of this one.
+   */
   async build(base: string, head: string): Promise<void> {
     const pins = ["lake-manifest.json", "lean-toolchain", "lakefile.toml", "lakefile.lean"];
     if (await this.git("diff", "--name-only", base, head, "--", ...pins)) {
@@ -119,20 +138,20 @@ export class Project {
     }
     await this.git("checkout", "--quiet", "--detach", head);
     const place = this.place(["--bind", this.path, "/work"]);
-    await this.run(place, 'lake build "$1" --wfail', { timeout: this.limits.build });
+    await this.run(place, 'lake build "$1" --wfail', { timeout: this.limits.build, known: true });
   }
 
   /** Fetch the dependencies that the commit checked out pins, with their caches. Compiles nothing of the project. */
   async fetchDependencies(): Promise<void> {
     const place = this.place(["--bind", this.path, "/work"], true);
-    await this.run(place, "just cache", { timeout: this.limits.build, trusted: true });
+    await this.run(place, "just cache", { timeout: this.limits.build, trusted: true, known: true });
   }
 
   /** Build modules of the dependencies, and the programs of theirs that `audit` runs. */
   async buildDependencies(modules: string[]): Promise<void> {
     const place = this.place(["--bind", this.path, "/work"], true);
     const targets = ["@mathlib/mk_all", "@Forgive/forgive", ...modules.map((name) => `+${name}`)];
-    await this.run(place, 'shift\nlake build "$@"', { timeout: this.limits.build, trusted: true, args: targets });
+    await this.run(place, 'shift\nlake build "$@"', { timeout: this.limits.build, trusted: true, known: true, args: targets });
   }
 
   /**
@@ -199,17 +218,40 @@ export class Project {
     return sandbox([...elan, ...mounts], "/work", { network: trusted });
   }
 
+  /**
+   * Run a script in a sandbox, or throw `LeanError`. If it failed for want of room on the machine, wait
+   * and run it again; what it built until then is kept. What is `known` to build elsewhere is also run
+   * again if it used up the memory of the container or its time: anything else may do that by itself.
+   */
   private async run(
     place: string[],
     script: string,
-    { timeout, stdin = "", trusted = false, args = [] }: { timeout: number; stdin?: string; trusted?: boolean; args?: string[] },
+    { timeout, stdin = "", trusted = false, known = false, args = [] }: { timeout: number; stdin?: string; trusted?: boolean; known?: boolean; args?: string[] },
   ): Promise<void> {
     const command = [...place, "bash", "-euo", "pipefail", "-c", script, "bash", this.library, ...args];
-    try {
-      const { code, stdout, stderr } = await run(command, { env: leanEnv(trusted), stdin, timeout });
-      if (code) throw Object.assign(new LeanError(shorten(stdout + stderr)), { output: quiet(stdout + stderr) });
-    } catch (error) {
-      throw error instanceof TimeoutError ? new LeanError(error.message) : error;
+    while (true) {
+      const started = Date.now();
+      const before = await kills();
+      let failure: LeanError;
+      let crowded: boolean;
+      try {
+        const { code, stdout, stderr } = await run(command, { env: leanEnv(trusted), stdin, timeout });
+        if (!code) return;
+        failure = Object.assign(new LeanError(shorten(stdout + stderr)), { output: quiet(stdout + stderr) });
+        const after = await kills();
+        crowded = after.all > before.all && (known || after.own === before.own);
+      } catch (error) {
+        if (!(error instanceof TimeoutError)) throw error;
+        failure = new LeanError(error.message);
+        crowded = known;
+      }
+      if (!crowded) throw failure;
+      console.error(`no room on the machine: ${failure.message.slice(-400)}`);
+      this.lost += Date.now() - started + this.limits.pause * 1000;
+      if (this.lost > this.limits.patience * 1000) {
+        throw new Refused("the machine that builds it was short of memory or time for too long");
+      }
+      await Bun.sleep(this.limits.pause * 1000);
     }
   }
 }

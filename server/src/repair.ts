@@ -70,7 +70,7 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
   const deadline = Date.now() + limits.job * 1000;
   const job = join(state, "jobs", `${repo.split("/")[1]}-${pr}-${Date.now()}`);
   const workspace = join(job, "workspace");
-  const project = new Project(state, repo, job, { build: limits.build, check: limits.build });
+  const project = new Project(state, repo, job, { ...settings.limits, build: limits.build, check: limits.build });
   try {
     const { head, open, evidence } = await pullRequest(repo, pr);
     if (!open || (wanted && head !== wanted)) throw new Skipped("the pull request has moved on");
