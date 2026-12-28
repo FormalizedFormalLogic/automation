@@ -112,7 +112,7 @@ const PAGE = {
 const dashboard = (env: Env) => env.DASHBOARD.get(env.DASHBOARD.idFromName("dashboard"));
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
     // Somebody with a browser.
     if (request.method !== "POST") {
@@ -135,7 +135,7 @@ export default {
       await dashboard(env).report(JSON.parse(payload) as Status);
       return Response.json({});
     }
-    const app = createApp(env);
+    const app = createApp(env, context);
     try {
       if (results) {
         const result = JSON.parse(payload) as Result | Answer | Fixed | Merged;
@@ -162,9 +162,9 @@ export default {
     }
   },
 
-  // GitHub does not say when a pull request gets a conflict, so they are looked through again and again.
-  async scheduled(_: ScheduledController, env: Env): Promise<void> {
-    const app = createApp(env);
+  // For what the webhooks missed: one that was not delivered, or a conflict that GitHub had not found yet.
+  async scheduled(_: ScheduledController, env: Env, context: ExecutionContext): Promise<void> {
+    const app = createApp(env, context);
     const all = await Promise.allSettled(env.REPOSITORIES.map((repository) => unblock(app, repository, env)));
     for (const one of all) if (one.status === "rejected") console.error(one.reason);
   },
@@ -350,16 +350,27 @@ function blocked(pull: Waiting): "conflict" | "checks" | null {
   return pull.autoMergeRequest && pull.mergeable === "CONFLICTING" ? "conflict" : null;
 }
 
-/** Put what is blocked in the queue, with a check that shows how far it is. */
-async function unblock(app: App, repository: string, env: Env): Promise<void> {
+/**
+ * Put what is blocked in the queue, with a check that shows how far it is. `only` chooses among the pull requests. After
+ * a merge GitHub takes a moment to find the conflicts of the others: it is asked again up to `patience` times.
+ */
+async function unblock(app: App, repository: string, env: Env, only: (pull: Waiting) => boolean = () => true, patience = 0): Promise<void> {
   const target = { owner: env.OWNER, repo: repository };
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
   const github = await client(app, installation.id, target.repo, { checks: "write" });
   const query = `query ($owner: String!, $repo: String!) {
     repository(owner: $owner, name: $repo) { pullRequests(states: OPEN, last: 50) { nodes { ${WAITING} } } }
   }`;
-  const found = await github.graphql<{ repository: { pullRequests: { nodes: Waiting[] } } }>(query, target);
-  for (const pull of found.repository.pullRequests.nodes) {
+  const look = async () => {
+    const found = await github.graphql<{ repository: { pullRequests: { nodes: Waiting[] } } }>(query, target);
+    return found.repository.pullRequests.nodes.filter(only);
+  };
+  let pulls = await look();
+  for (let i = 0; i < patience && pulls.some((pull) => pull.autoMergeRequest && pull.mergeable === "UNKNOWN"); i++) {
+    await new Promise((done) => setTimeout(done, 5000));
+    pulls = await look();
+  }
+  for (const pull of pulls) {
     const reason = blocked(pull);
     if (!reason) continue;
     const { data: runs } = await github.rest.checks.listForRef({ ...target, ref: pull.headRefOid, check_name: MERGE });
@@ -569,7 +580,7 @@ async function enqueue(env: Env, wanted: Omit<Wanted, "id"> | { issue: number },
   await settled(dashboard(env).ask({ id, ...about }));
 }
 
-function createApp(env: Env): App {
+function createApp(env: Env, context: ExecutionContext): App {
   const app = new App({
     appId: env.APP_ID,
     privateKey: env.APP_PRIVATE_KEY,
@@ -624,6 +635,22 @@ function createApp(env: Env): App {
     if (!labels.some((label) => label && REVIEWED.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
     await askReview(github, repository.name, pull, { language: null, message: "" });
+  });
+
+  // A pull request that the merge queue dropped, or that had a conflict already when auto-merge was enabled.
+  app.webhooks.on(["pull_request.dequeued", "pull_request.auto_merge_enabled"], async ({ payload }) => {
+    const { repository, pull_request: pull } = payload;
+    if (repository.owner.login !== env.OWNER || !env.REPOSITORIES.includes(repository.name)) return;
+    context.waitUntil(settled(unblock(app, repository.name, env, ({ number }) => number === pull.number, 3)));
+  });
+
+  // GitHub does not say when a pull request gets a conflict, but it gets one when another is merged. Those that the
+  // queue drops then are left to the event above, so that none is taken twice.
+  app.webhooks.on("pull_request.closed", async ({ payload }) => {
+    const { repository, pull_request: pull } = payload;
+    if (repository.owner.login !== env.OWNER || !env.REPOSITORIES.includes(repository.name)) return;
+    if (!pull.merged || pull.base.ref !== repository.default_branch) return;
+    context.waitUntil(settled(unblock(app, repository.name, env, ({ autoMergeRequest }) => autoMergeRequest !== null, 3)));
   });
 
   // An issue that asks for a change of the directions gets a pull request without being asked for one,

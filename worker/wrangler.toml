@@ -13,9 +13,10 @@ custom_domain = true
 queue = "ffl-reviewbot"
 binding = "REQUESTS"
 
-# How often to look for pull requests that are to be merged and cannot be.
+# Webhooks tell when a pull request that is to be merged may be blocked. In case one is missed, the
+# worker also looks through all of them every 30 minutes.
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/30 * * * *"]
 
 # What the dashboard shows.
 [[durable_objects.bindings]]
