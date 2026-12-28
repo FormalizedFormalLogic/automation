@@ -13,6 +13,10 @@ custom_domain = true
 queue = "ffl-reviewbot"
 binding = "REQUESTS"
 
+# How often to look for pull requests that are to be merged and cannot be.
+[triggers]
+crons = ["*/5 * * * *"]
+
 [observability]
 enabled = true
 

@@ -1,15 +1,15 @@
 // Repair a dependency bump that does not build, on the branch of its pull request.
 
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
-import { join, normalize } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, Project } from "./lean.ts";
-import { ask } from "./models.ts";
-import { bumpPrompt, Repair } from "./prompts.ts";
-import { apply, inLibrary, log, reader, withModel } from "./review.ts";
+import { bumpPrompt } from "./prompts.ts";
+import { inLibrary, log, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
+import { Workbench } from "./workbench.ts";
 
 /** A commit to make on top of `head`, with the contents of its files in base64. */
 export interface Repaired {
@@ -96,108 +96,28 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
       throw new Skipped("a dependency does not build with these pins, and has to be repaired first");
     }
 
-    const read = reader(tree);
-    const changes = join(job, "changes");
-    const files = new Map<string, string>();
-    const deleted = new Set<string>();
-    const created = new Set<string>();
-
-    /** Returns whether the project passes as it is now. */
-    const audit = async (): Promise<boolean> => {
-      log("building");
-      let output = "";
-      try {
-        await project.audit(changes, [...deleted]);
-        return true;
-      } catch (error) {
-        if (!(error instanceof LeanError)) throw error;
-        output = error.output || error.message;
-        log(`it does not build: ${output.match(/^error: .*/gm)?.length ?? 0} errors`);
-        return false;
-      } finally {
-        await Bun.write(join(workspace, "build.log"), `${output}\n`);
-      }
-    };
-
-    /** All or nothing. Throws `LeanError` if it cannot be done. */
-    const change = async (proposal: Repair): Promise<void> => {
-      for (const file of [...proposal.created.map((one) => one.file), ...proposal.deleted]) {
-        if (!ours(file) || normalize(file) !== file) throw new LeanError(`${file} is not a file of the library`);
-      }
-      const texts = apply(proposal.edits, read, ours, limits.changed_lines);
-      for (const { file, contents } of proposal.created) {
-        if (existsSync(join(tree, file))) throw new LeanError(`${file} exists already: use edits`);
-        texts.set(file, contents);
-      }
-      for (const file of proposal.deleted) {
-        read(file);
-        if (texts.has(file) || file === `${project.library}.lean`) throw new LeanError(`${file} cannot be deleted`);
-      }
-      for (const [file, text] of texts) {
-        if (!existsSync(join(tree, file)) && !deleted.has(file)) created.add(file);
-        deleted.delete(file);
-        files.set(file, text);
-        await Promise.all([tree, changes].map((place) => Bun.write(join(place, file), text)));
-      }
-      for (const file of proposal.deleted) {
-        files.delete(file);
-        deleted.add(file);
-        await Promise.all([tree, changes].map((place) => rm(join(place, file), { force: true })));
-      }
-    };
-
-    if (await audit()) throw new Skipped("the project builds here, so what failed is something else");
+    const bench = new Workbench(project, job, workspace, ours);
+    if (await bench.audit()) throw new Skipped("the project builds here, so what failed is something else");
 
     return await withModel(async (model) => {
-      /** Ask until the project passes, and return the commit, or null if nothing is to be changed. */
-      const attempt = async (aligning: boolean, rounds: number): Promise<Repaired | null> => {
-        let builds = aligning;
-        let failed: { proposal: Repair; error: string } | null = null;
-        for (let i = 0; i < rounds && Date.now() < deadline; i++) {
-          const step = `explore-${aligning ? "align" : "repair"}-${i}`;
-          const proposal: Repair = await project.explore(step, (lean) =>
-            ask(model, bumpPrompt(builds, failed), Repair, {
-              workspace,
-              packages: join(project.path, ".lake/packages"),
-              lean,
-              timeout: limits.model,
-            }),
-          );
-          if (!proposal.edits.length && !proposal.created.length && !proposal.deleted.length) {
-            if (aligning) return null;
-            throw new Refused(tame(proposal.reason.trim().replace(/\.$/, "")));
-          }
-          try {
-            await change(proposal);
-            failed = null;
-          } catch (error) {
-            if (!(error instanceof LeanError)) throw error;
-            log(`not applied: ${error.message}`);
-            failed = { proposal, error: error.message };
-            continue;
-          }
-          builds = await audit();
-          if (!builds) continue;
-          return {
-            head,
-            files: [...files].map(([path, text]) => ({ path, contents: Buffer.from(text).toString("base64") })),
-            deleted: [...deleted].filter((file) => !created.has(file)),
-            summary: tame(proposal.summary.trim()),
-            author: model.author,
-          };
-        }
-        if (aligning) return null;
-        throw new Refused("no version of the repair builds");
+      const attempt = async (aligning: boolean, rounds: number): Promise<Repaired> => {
+        const { summary } = await bench.work(model, aligning ? "align" : "repair", bumpPrompt, rounds, deadline, aligning);
+        return {
+          head,
+          files: [...bench.files].map(([path, text]) => ({ path, contents: Buffer.from(text).toString("base64") })),
+          deleted: bench.gone,
+          summary: tame(summary.trim()),
+          author: model.author,
+        };
       };
-
       const repaired = await attempt(false, limits.rounds);
       log("repaired; aligning with the dependencies");
       try {
-        return (await attempt(true, limits.alignments)) ?? repaired!;
+        return await attempt(true, limits.alignments);
       } catch (error) {
-        // What builds is not given up for what would only be nicer.
+        // What builds is not given up for what would only be nicer, and often there is nothing to align.
         log(`not aligned: ${error}`);
-        return repaired!;
+        return repaired;
       }
     });
   } finally {

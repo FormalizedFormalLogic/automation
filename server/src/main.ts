@@ -7,6 +7,8 @@
 //                                     print the commit for a comment of a review, committing nothing
 //   ffl-reviewbot OWNER/NAME N repair
 //                                     print the repair of a dependency bump that does not build, committing nothing
+//   ffl-reviewbot OWNER/NAME N merge
+//                                     print the merge of main into a pull request, repaired if necessary, committing nothing
 //   ffl-reviewbot issue N             print the pull request for an issue about the directions, opening none
 //
 // It needs no access to GitHub beyond what is public: the worker posts what it hands over.
@@ -17,17 +19,22 @@ import { z } from "zod";
 import { accept, type Commit } from "./accept.ts";
 import { type Draft, propose } from "./directions.ts";
 import { remove } from "./lean.ts";
+import { type Merged, merge } from "./merge.ts";
 import { type Repaired, repair, Skipped } from "./repair.ts";
 import { log, Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
 
+/** Something to be done on the commit `head`, and the check that shows how far it is. */
+const Task = z.object({ head: z.string(), check: z.int() });
+type Task = z.infer<typeof Task>;
+
 /** What the worker puts in the queue, as JSON. */
 const Request = z.object({
   repository: z.string(),
   pr: z.int().positive(),
-  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() }), z.object({ repair: z.object({ head: z.string(), check: z.int() }) })]),
+  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() }), z.object({ repair: Task }), z.object({ merge: Task })]),
 });
 type Request = z.infer<typeof Request>;
 
@@ -46,13 +53,10 @@ interface Result {
   outcome: { started: true } | { review: Review } | { commit: Commit } | { failure: string };
 }
 
-/** What the worker takes there for a dependency bump. */
-interface Fixed {
-  repository: string;
-  pr: number;
-  check: number;
-  bump: { started: true } | { repaired: Repaired } | { skipped: string } | { failure: string };
-}
+type Progress<T> = { started: true } | T | { skipped: string } | { failure: string };
+
+/** What the worker takes there for a dependency bump, and for a pull request that main was merged into. */
+type Fixed = { repository: string; pr: number; check: number } & ({ bump: Progress<{ repaired: Repaired }> } | { merge: Progress<{ merged: Merged }> });
 
 /** What the worker takes there for an issue about the directions. */
 interface Answer {
@@ -153,21 +157,28 @@ async function answer(issue: number, attempts: number): Promise<void> {
   await handOver({ issue, outcome });
 }
 
-/** If the branch has moved on meanwhile, that is for the checks of its new commit to bring here again. */
-async function fix(repository: string, pr: number, { head, check }: { head: string; check: number }, attempts: number) {
-  await handOver({ repository, pr, check, bump: { started: true } });
-  let bump: Fixed["bump"];
+/** If the branch has moved on meanwhile, the worker comes back with its new commit if that needs it too. */
+async function fix(repository: string, pr: number, kind: "repair" | "merge", { head, check }: Task, attempts: number) {
+  const repo = `${settings.owner}/${repository}`;
+  const about = { repository, pr, check };
+  await handOver(kind === "merge" ? { ...about, merge: { started: true } } : { ...about, bump: { started: true } });
+  let result: Fixed;
   try {
     if (attempts > 2) throw new Refused("it was interrupted twice");
-    bump = { repaired: await repair(STATE, `${settings.owner}/${repository}`, pr, head) };
+    result =
+      kind === "merge"
+        ? { ...about, merge: { merged: await merge(STATE, repo, pr, head) } }
+        : { ...about, bump: { repaired: await repair(STATE, repo, pr, head) } };
   } catch (error) {
-    bump = error instanceof Skipped ? { skipped: error.message } : failure(error);
+    const outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
+    result = kind === "merge" ? { ...about, merge: outcome } : { ...about, bump: outcome };
   }
-  await handOver({ repository, pr, check, bump });
+  await handOver(result);
 }
 
 async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
-  if ("repair" in wanted) return fix(repository, pr, wanted.repair, attempts);
+  if ("repair" in wanted) return fix(repository, pr, "repair", wanted.repair, attempts);
+  if ("merge" in wanted) return fix(repository, pr, "merge", wanted.merge, attempts);
   const repo = `${settings.owner}/${repository}`;
   const about = "apply" in wanted ? { comment: wanted.apply } : { request: wanted.review.comment, check: wanted.review.check };
   if (about.check) await handOver({ repository, pr, ...about, outcome: { started: true } });
@@ -226,7 +237,9 @@ if (import.meta.main) {
           ? await accept(STATE, repo, Number(pr), Number(comment))
           : language === "repair"
             ? await repair(STATE, repo, Number(pr))
-            : await review(STATE, repo, Number(pr), { language: Language.parse(language ?? "en"), message: comment });
+            : language === "merge"
+              ? await merge(STATE, repo, Number(pr))
+              : await review(STATE, repo, Number(pr), { language: Language.parse(language ?? "en"), message: comment });
       console.log(JSON.stringify(result, null, 2));
       process.exit(0);
     }
