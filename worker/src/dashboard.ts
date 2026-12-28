@@ -16,10 +16,14 @@ export interface Asked {
 type Taken = Omit<Asked, "title"> & { attempt: number; started: number };
 type Ended = Taken & { finished: number; result: "done" | "skipped" | "failed"; text: string };
 
+type Running = Taken & { steps: { name: string; since: number }[] };
+
 /** What the server posts to `/status`, as JSON, whenever it changes and every minute. */
 export interface Status {
   since: number;
-  current: (Taken & { steps: { name: string; since: number }[] }) | null;
+  running?: Running[];
+  /** Instead of `running`, from a server that is not up to date: it is not deployed together with the worker. */
+  current?: Running | null;
   recent: Ended[];
 }
 
@@ -28,7 +32,7 @@ type Job = Omit<Asked, "title"> & { title?: string; asked?: number } & Partial<O
 interface State {
   /** When the server was last heard of, and since when it runs. */
   server: { seen: number; since: number } | null;
-  current: Status["current"];
+  running: Running[];
   jobs: Job[];
 }
 
@@ -43,42 +47,41 @@ export class Dashboard extends DurableObject {
     await this.save(state);
   }
 
-  async report({ since, current, recent }: Status): Promise<void> {
+  async report({ since, current, running = current ? [current] : [], recent }: Status): Promise<void> {
     const state = await this.load();
     state.server = { seen: Date.now(), since };
-    state.current = current;
+    state.running = running;
     for (const job of recent) merge(state.jobs, job);
-    if (current) {
-      const { steps: _, ...job } = current;
-      merge(state.jobs, job);
-    }
+    for (const { steps: _, ...job } of running) merge(state.jobs, job);
     await this.save(state);
   }
 
-  /** What the page asks for. The server does one job at a time; what it does not do and has not ended is waiting. */
+  /** What the page asks for. What the server does not do and has not ended is waiting. */
   async state() {
-    const { server, current, jobs } = await this.load();
-    const others = jobs.filter(({ id }) => id !== current?.id);
+    const { server, running, jobs } = await this.load();
+    const others = jobs.filter((job) => !isAmong(running, job));
     return {
       now: Date.now(),
       server,
-      current: current && { ...jobs.find(({ id }) => id === current.id), ...current },
+      running: running.map((job) => ({ ...jobs.find(({ id }) => id === job.id), ...job })),
       waiting: others.filter(({ finished }) => !finished).sort((a, b) => time(a) - time(b)),
       finished: others.filter(({ finished }) => finished).sort((a, b) => time(b) - time(a)),
     };
   }
 
   private async load(): Promise<State> {
-    return (await this.ctx.storage.get<State>("state")) ?? { server: null, current: null, jobs: [] };
+    return { server: null, running: [], jobs: [], ...(await this.ctx.storage.get<State>("state")) };
   }
 
   private async save(state: State): Promise<void> {
     const old = Date.now() - FORGOTTEN;
     const ended = state.jobs.filter(({ finished }) => finished).sort((a, b) => time(b) - time(a));
-    const open = state.jobs.filter((job) => !job.finished && (job.id === state.current?.id || time(job) > old));
+    const open = state.jobs.filter((job) => !job.finished && (isAmong(state.running, job) || time(job) > old));
     await this.ctx.storage.put("state", { ...state, jobs: [...open, ...ended.slice(0, KEPT)] });
   }
 }
+
+const isAmong = (jobs: { id: string }[], job: { id: string }) => jobs.some(({ id }) => id === job.id);
 
 /** The last thing that happened to a job. */
 const time = ({ asked, started, finished }: Job) => finished ?? started ?? asked ?? 0;

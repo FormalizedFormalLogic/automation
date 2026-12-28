@@ -6,7 +6,7 @@ import { join, normalize } from "node:path";
 import { Refused } from "./evidence.ts";
 import { LeanError, type Project } from "./lean.ts";
 import { ask, type Model } from "./models.ts";
-import { log, step } from "./progress.ts";
+import { clock, log, step } from "./progress.ts";
 import { Repair } from "./prompts.ts";
 import { apply, reader } from "./review.ts";
 import settings from "./settings.ts";
@@ -62,10 +62,10 @@ export class Workbench {
     }
   }
 
-  /** Ask until the project passes, and return the answer that did it. `builds` is whether it passes already. The dashboard shows `doing`. */
+  /** Ask until the project passes, and return the answer that did it. The `deadline` is one of `clock`. `builds` is whether it passes already. The dashboard shows `doing`. */
   async work(model: Model, doing: string, prompt: (builds: boolean, failed: Failed) => string, rounds: number, deadline: number, builds = false): Promise<Repair> {
     let failed: Failed = null;
-    for (let i = 0; i < rounds && Date.now() < deadline; i++) {
+    for (let i = 0; i < rounds && clock() < deadline; i++) {
       step(`${doing}, round ${i + 1} of at most ${rounds}`);
       const proposal: Repair = await this.project.explore(`explore-${++this.steps}`, (lean) =>
         ask(model, prompt(builds, failed), Repair, {

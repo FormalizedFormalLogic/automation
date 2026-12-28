@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, Project } from "./lean.ts";
-import { log, step } from "./progress.ts";
+import { clock, log, step } from "./progress.ts";
 import { bumpPrompt } from "./prompts.ts";
 import { inLibrary, withModel } from "./review.ts";
 import settings from "./settings.ts";
@@ -68,7 +68,7 @@ async function imported(project: Project, sources: string): Promise<string[]> {
 
 export async function repair(state: string, repo: string, pr: number, wanted?: string): Promise<Repaired> {
   const limits = settings.repair;
-  const deadline = Date.now() + limits.job * 1000;
+  const deadline = clock() + limits.job * 1000;
   const job = join(state, "jobs", `${repo.split("/")[1]}-${pr}-${Date.now()}`);
   const workspace = join(job, "workspace");
   const project = new Project(state, repo, job, { ...settings.limits, build: limits.build, check: limits.build });

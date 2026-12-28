@@ -7,6 +7,7 @@ export default settings as {
   directions: { repository: string; changed_lines: number; repairs: number };
   models: string[];
   max_diff_bytes: number;
+  parallel: number;
   siblings: string[];
   points: { total: number; unchecked: number; repairs: number; changed_lines: number };
   rejections: { since: string };

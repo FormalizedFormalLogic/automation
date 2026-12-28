@@ -13,8 +13,10 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Refused } from "./evidence.ts";
-import { during } from "./progress.ts";
+import { during, waiting } from "./progress.ts";
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
+import settings from "./settings.ts";
+import { inTurn } from "./turns.ts";
 
 /** Lean, or git, rejected something. The message says why. */
 export class LeanError extends Error {
@@ -40,13 +42,15 @@ async function kills(): Promise<{ all: number; own: number }> {
   return { all: count("oom_kill"), own: count("oom") };
 }
 
-/** What is left to the rest of the machine, and what compiling one module takes, in bytes. */
+/** What is left to the rest of the machine, what compiling one module takes, and what the Lean tools of a model take, in bytes. */
 const RESERVE = 8 * 2 ** 30;
 const MODULE = 2 * 2 ** 30;
+const TOOLS = 5 * 2 ** 30;
 
 /**
  * How many modules to compile at once: as many as there are cores, if there is memory for them now, both
  * on the machine and below the limit of this container. Files that the kernel keeps in memory count as free.
+ * The models of all other jobs may begin to use their tools meanwhile.
  */
 async function parallelism(): Promise<number> {
   const [machine, limit, current, stat] = await Promise.all(
@@ -55,12 +59,15 @@ async function parallelism(): Promise<number> {
   const count = (text: string, name: string) => Number(text.match(new RegExp(`^${name}:? +(\\d+)`, "m"))![1]);
   const cached = count(stat!, "active_file") + count(stat!, "inactive_file");
   const own = limit!.trim() === "max" ? Infinity : Number(limit) - Number(current) + cached;
-  const free = Math.min(count(machine!, "MemAvailable") * 1024 - RESERVE, own);
+  const free = Math.min(count(machine!, "MemAvailable") * 1024 - RESERVE, own) - TOOLS * (settings.parallel - 1);
   return Math.max(1, Math.min(availableParallelism(), Math.floor(free / MODULE)));
 }
 
 export const FORBIDDEN =
   /\b(sorry|admit|axiom|native_decide|unsafe|implemented_by|extern|macro(_rules)?|syntax|elab(_rules)?|run_\w+|initialize|set_option|skipKernelTC|addDecl\w*|ofReduceBool)\b|#eval|#exit/;
+
+/** If memory runs out, the kernel ends what this starts before any build. */
+const EXPENDABLE = ["sh", "-c", 'echo 1000 > /proc/self/oom_score_adj; exec "$@"', "sh"];
 
 /** What serves the Lean tools, without those that search on the network or build the project. */
 const LEAN_TOOLS =
@@ -106,6 +113,14 @@ export async function remove(path: string): Promise<void> {
 
 /** The files that decide what is fetched and built besides the project itself. */
 export const PINS = ["lake-manifest.json", "lean-toolchain", "lakefile.toml", "lakefile.lean"];
+
+interface Options {
+  timeout: number;
+  stdin?: string;
+  trusted?: boolean;
+  known?: boolean;
+  args?: string[];
+}
 
 /** The clone of a project for one review. */
 export class Project {
@@ -226,7 +241,7 @@ export class Project {
     const directory = join(this.job, name);
     await mkdir(directory, { recursive: true });
     const place = this.view(["--bind", directory, "/socket"]);
-    const server = Bun.spawn([...place, "socat", "UNIX-LISTEN:/socket/lean,fork", "SYSTEM:$SERVER"], {
+    const server = Bun.spawn([...EXPENDABLE, ...place, "socat", "UNIX-LISTEN:/socket/lean,fork", "SYSTEM:$SERVER"], {
       env: { PATH, HOME: "/tmp", SERVER: LEAN_TOOLS, ...(await leanEnv(false)) },
       stdio: ["ignore", "ignore", "ignore"],
     });
@@ -258,12 +273,16 @@ export class Project {
    * Run a script in a sandbox, or throw `LeanError`. If it failed for want of room on the machine, wait
    * and run it again; what it built until then is kept. What is `known` to build elsewhere is also run
    * again if it used up the memory of the container or its time: anything else may do that by itself.
+   *
+   * Only one script runs at a time, of all jobs: the machine has no room for more, and those that are
+   * `trusted` write to the toolchains and the cache that all share. The others also wait while this one
+   * waits for room, which they would not find either.
    */
-  private async run(
-    place: string[],
-    script: string,
-    { timeout, stdin = "", trusted = false, known = false, args = [] }: { timeout: number; stdin?: string; trusted?: boolean; known?: boolean; args?: string[] },
-  ): Promise<void> {
+  private run(place: string[], script: string, options: Options): Promise<void> {
+    return inTurn("lean", () => this.runNow(place, script, options), (before) => waiting("waiting for another build", before));
+  }
+
+  private async runNow(place: string[], script: string, { timeout, stdin = "", trusted = false, known = false, args = [] }: Options): Promise<void> {
     const command = [...place, "bash", "-euo", "pipefail", "-c", script, "bash", this.library, ...args];
     while (true) {
       const started = Date.now();
