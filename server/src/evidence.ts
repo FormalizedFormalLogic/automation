@@ -3,8 +3,7 @@
 import { cp, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
-import { throttling } from "@octokit/plugin-throttling";
-import { Octokit } from "@octokit/rest";
+import { github } from "./github.ts";
 import { git, type Project } from "./lean.ts";
 import { ROOT } from "./prompts.ts";
 import { run } from "./sandbox.ts";
@@ -15,16 +14,6 @@ const logger = getLogger("evidence");
 
 /** What was asked for cannot be done, for a reason worth telling whoever asked. */
 export class Refused extends Error {}
-
-/** Wait until GitHub takes requests again, rather than fail, but not more than twice for one request. */
-function waitOut(seconds: number, { url }: { url?: string }, _: unknown, retries: number): boolean {
-  logger.warn("GitHub limits the requests to {url} for {seconds}s", { url, seconds });
-  return retries < 2;
-}
-
-// Everything read is public; a token only raises the limit on requests, from 60 an hour, which a few reviews use up.
-const GitHub = Octokit.plugin(throttling);
-const github = new GitHub({ auth: process.env.GH_TOKEN, throttle: { onRateLimit: waitOut, onSecondaryRateLimit: waitOut } });
 
 export async function pullRequest(repo: string, pr: number) {
   const [owner, name] = repo.split("/") as [string, string];

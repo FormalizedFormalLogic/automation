@@ -269,8 +269,6 @@ function describe(request: Request | z.infer<typeof Issue>, id: string, attempt:
 
 async function serve(): Promise<void> {
   setting("RESULTS_SECRET");
-  // Without it GitHub soon refuses to be read.
-  setting("GH_TOKEN");
   report();
   logger.info("waiting for requests");
   await Promise.all(Array.from({ length: settings.parallel }, takeRequests));
