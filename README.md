@@ -7,6 +7,7 @@ Agents start from [`AGENTS.md`](AGENTS.md), which says what to read for which ta
 - [`directions/contributing.md`](directions/contributing.md): issues, pull requests, review
 - [`directions/style.md`](directions/style.md): how code is written
 - [`directions/refactor.md`](directions/refactor.md): how existing code is improved
+- [`directions/organize.md`](directions/organize.md): how the files of an external repository are organized before a project takes it in
 - [`directions/review.md`](directions/review.md): what the automated review reports
 
 Rules specific to one field extend `style.md`:
@@ -15,6 +16,14 @@ Rules specific to one field extend `style.md`:
 - [`directions/arithmetic/style.md`](directions/arithmetic/style.md): arithmetic
 - [`directions/settheory/style.md`](directions/settheory/style.md): set theory
 - [`directions/modal/style.md`](directions/modal/style.md): modal logic
+
+## Taking in an external repository
+
+A repository written elsewhere is organized before one of the projects takes it in. Give the agent that works on it, whether the author's or ours, this instruction, with the project in question:
+
+```
+Organize the directories and files of this repository so that FormalizedFormalLogic/AlphaCentauri can take it in, following the directions in https://github.com/FormalizedFormalLogic/automation. Start from its AGENTS.md.
+```
 
 ## Workflows
 
