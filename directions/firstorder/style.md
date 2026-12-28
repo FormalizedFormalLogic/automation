@@ -8,10 +8,13 @@ What [style.md](../style.md) does not cover, for first-order syntax, theories an
 | --- | --- |
 | formulas | `φ`, `ψ`, `χ` |
 | sentences | `σ`, `π` |
+| truth definitions: formulas considered for the T-schema `σ 🡘 𝕋/[⌜σ⌝]` | `𝕋` |
 | sequents, lists of formulas | `Γ`, `Δ` |
 | theories | `T`, `U` |
 | entailment systems | `𝓢` |
 | models | `V`, then `W` |
+
+A truth definition has a letter of its own because `τ` does not tell its role, and looks like another sentence next to `σ`. `𝕋` is for a formula considered as a candidate, also where the result is that none exists. It is not for a formula that numerates or binumerates a set of theorems, nor for the partial truth predicates, which keep their own names, such as `partialTrue`.
 
 The type of a model is called `V` for a technical reason as well: the bracketed model in Foundation's definability notations expands to the named argument `(V := V)`.
 
