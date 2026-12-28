@@ -16,9 +16,11 @@ For a pull request labelled `update-deps` whose checks failed, it repairs the pr
 
 For a pull request that is to be merged but conflicts with `main`, or failed in the merge queue, it merges `main` into it and does what CI does. If there were no conflicts, or only in the list of imports, and that passes, no model is asked. Otherwise the model resolves the conflicts and repairs the rest, over and over, until it passes. The limits are those of the repair of a dependency update, and reviews wait here too.
 
+Whenever it begins something else, and every minute, it reports to the worker what it is doing, for the [dashboard](https://automaton.formalizedformallogic.org/dashboard). The details of unexpected errors stay in the log. If the reports do not arrive, the work goes on without them.
+
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/progress.ts`](src/progress.ts) keeps what is reported; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 

@@ -5,8 +5,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, Project } from "./lean.ts";
+import { log, step } from "./progress.ts";
 import { bumpPrompt } from "./prompts.ts";
-import { inLibrary, log, withModel } from "./review.ts";
+import { inLibrary, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
 import { Workbench } from "./workbench.ts";
@@ -75,6 +76,7 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
     const { head, open, evidence } = await pullRequest(repo, pr);
     if (!open || (wanted && head !== wanted)) throw new Skipped("the pull request has moved on");
     log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing the repair`);
+    step("preparing the project");
     const base = await project.clone(pr, head);
     const ours = inLibrary(project.library);
     // Fetching the dependencies has the network, so nothing that it runs may come from the branch.
@@ -88,6 +90,7 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
 
     const tree = join(workspace, "head");
     log("building the dependencies");
+    step("building the dependencies");
     try {
       await project.buildDependencies(await imported(project, tree));
     } catch (error) {
@@ -101,7 +104,7 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
 
     return await withModel(async (model) => {
       const attempt = async (aligning: boolean, rounds: number): Promise<Repaired> => {
-        const { summary } = await bench.work(model, aligning ? "align" : "repair", bumpPrompt, rounds, deadline, aligning);
+        const { summary } = await bench.work(model, aligning ? "aligning with the dependencies" : "repairing", bumpPrompt, rounds, deadline, aligning);
         return {
           head,
           files: [...bench.files].map(([path, text]) => ({ path, contents: Buffer.from(text).toString("base64") })),

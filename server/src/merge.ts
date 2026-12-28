@@ -4,9 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, PINS, Project } from "./lean.ts";
+import { log, step } from "./progress.ts";
 import { mergePrompt } from "./prompts.ts";
 import { Skipped } from "./repair.ts";
-import { inLibrary, log, withModel } from "./review.ts";
+import { inLibrary, withModel } from "./review.ts";
 import { run } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
@@ -78,6 +79,7 @@ export async function merge(state: string, repo: string, pr: number, wanted?: st
     const { head, open, evidence } = await pullRequest(repo, pr);
     if (!open || (wanted && head !== wanted)) throw new Skipped("the pull request has moved on");
     log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing the merge`);
+    step("preparing the project");
     const start = await project.clone(pr, head);
     const main = await project.git("rev-parse", "origin/HEAD");
     const changed = (await project.git("-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", start, head)).split("\n");
@@ -114,7 +116,7 @@ export async function merge(state: string, repo: string, pr: number, wanted?: st
     if ((await bench.audit()) && !conflicts.length) return { head, main, tree: [...entries.values()], repair: null };
 
     return await withModel(async (model) => {
-      const { summary } = await bench.work(model, "merge", (_, failed) => mergePrompt(conflicts, failed), limits.rounds, deadline);
+      const { summary } = await bench.work(model, "repairing the merge", (_, failed) => mergePrompt(conflicts, failed), limits.rounds, deadline);
       for (const [path, content] of bench.files) entries.set(path, { path, mode: entries.get(path)?.mode ?? onMain.get(path)?.mode ?? "100644", content });
       for (const path of bench.deleted) {
         const old = onMain.get(path);

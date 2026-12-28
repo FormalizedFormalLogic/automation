@@ -20,8 +20,9 @@ import { accept, type Commit } from "./accept.ts";
 import { type Draft, propose } from "./directions.ts";
 import { remove } from "./lean.ts";
 import { type Merged, merge } from "./merge.ts";
+import { currentStatus, type Ended, type Job, log, onChange, track } from "./progress.ts";
 import { type Repaired, repair, Skipped } from "./repair.ts";
-import { log, Refused, review } from "./review.ts";
+import { Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
@@ -32,6 +33,8 @@ type Task = z.infer<typeof Task>;
 
 /** What the worker puts in the queue, as JSON. */
 const Request = z.object({
+  /** By which the dashboard knows it. */
+  id: z.string().optional(),
   repository: z.string(),
   pr: z.int().positive(),
   wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() }), z.object({ repair: Task }), z.object({ merge: Task })]),
@@ -39,7 +42,7 @@ const Request = z.object({
 type Request = z.infer<typeof Request>;
 
 /** The other thing it puts there: an issue about the directions that wants a pull request. */
-const Issue = z.object({ issue: z.int().positive() });
+const Issue = z.object({ id: z.string().optional(), issue: z.int().positive() });
 
 /** What the worker takes at `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
@@ -66,6 +69,8 @@ interface Answer {
 
 const STATE = "/state";
 const PAUSE = 10_000;
+/** How often the worker is told that the server is still there. */
+const PULSE = 60_000;
 
 function setting(name: string): string {
   const value = process.env[name];
@@ -109,6 +114,7 @@ async function post(url: string, body: string, headers: Record<string, string>):
 }
 
 interface Message {
+  id: string;
   body: string;
   attempts: number;
   lease_id: string;
@@ -122,21 +128,65 @@ async function queue(action: "pull" | "ack", data: object): Promise<Message[]> {
   return answer.result?.messages ?? [];
 }
 
-/** Returns whether it is settled: a commit is refused if the pull request has moved on. */
-async function handOver(result: Result | Answer | Fixed): Promise<boolean> {
-  const body = JSON.stringify(result);
-  const headers = { "X-Signature-256": await sign(setting("RESULTS_SECRET"), body) };
+/** To the worker, signed. */
+async function tell(path: "/results" | "/status", data: object): Promise<void> {
+  const body = JSON.stringify(data);
+  await post(`${settings.worker}${path}`, body, { "X-Signature-256": await sign(setting("RESULTS_SECRET"), body) });
+}
+
+/** A commit is `outdated` if the pull request has moved on. What is `lost` could not be posted at all. */
+async function handOver(result: Result | Answer | Fixed): Promise<"taken" | "outdated" | "lost"> {
   for (const wait of [5, 20, 80, 0]) {
     try {
-      await post(`${settings.worker}/results`, body, headers);
-      return true;
+      await tell("/results", result);
+      return "taken";
     } catch (error) {
-      if (error instanceof HttpError && error.status === 409) return false;
+      if (error instanceof HttpError && error.status === 409) return "outdated";
       log(`handing over failed: ${error}`);
       await Bun.sleep(wait * 1000);
     }
   }
-  return true;
+  return "lost";
+}
+
+/** Keep the dashboard up to date. It only informs, so nothing waits for it, and nothing fails with it. */
+function report(): void {
+  let busy = false;
+  let stale = false;
+  let reached = true;
+  const send = async () => {
+    stale = true;
+    // One at a time, so that an older status never overwrites a newer one.
+    if (busy) return;
+    busy = true;
+    while (stale) {
+      stale = false;
+      try {
+        await tell("/status", currentStatus());
+        reached = true;
+      } catch (error) {
+        if (reached) log(`the dashboard: ${error}`);
+        reached = false;
+      }
+    }
+    busy = false;
+  };
+  onChange(send);
+  setInterval(send, PULSE);
+  void send();
+}
+
+/** What the dashboard says of a job that was handed over. */
+function ended(outcome: Exclude<Result["outcome"] | Answer["outcome"], { started: true }> | { repaired: Repaired } | { merged: Merged } | { skipped: string }, handed: "taken" | "outdated" | "lost"): Ended {
+  if (handed === "lost") return { result: "failed", text: "the result could not be handed over" };
+  if (handed === "outdated") return { result: "skipped", text: "the pull request has moved on" };
+  if ("failure" in outcome) return { result: "failed", text: outcome.failure };
+  if ("skipped" in outcome) return { result: "skipped", text: outcome.skipped };
+  if ("review" in outcome) return { result: "done", text: outcome.review.body.split("\n")[0]! };
+  if ("draft" in outcome) return { result: "done", text: outcome.draft.title };
+  if ("merged" in outcome) return { result: "done", text: outcome.merged.repair ? "merged and repaired" : "merged" };
+  const count = "commit" in outcome ? outcome.commit.files.length : outcome.repaired.files.length + outcome.repaired.deleted.length;
+  return { result: "done", text: `${count} ${count === 1 ? "file" : "files"} changed` };
 }
 
 /** What to tell whoever asked. */
@@ -146,7 +196,7 @@ function failure(error: unknown): { failure: string } {
   return { failure: error instanceof Refused ? error.message : "something went wrong" };
 }
 
-async function answer(issue: number, attempts: number): Promise<void> {
+async function answer(issue: number, attempts: number): Promise<Ended> {
   let outcome: Answer["outcome"];
   try {
     if (attempts > 2) throw new Refused("it was interrupted twice");
@@ -154,36 +204,32 @@ async function answer(issue: number, attempts: number): Promise<void> {
   } catch (error) {
     outcome = failure(error);
   }
-  await handOver({ issue, outcome });
+  return ended(outcome, await handOver({ issue, outcome }));
 }
 
 /** If the branch has moved on meanwhile, the worker comes back with its new commit if that needs it too. */
-async function fix(repository: string, pr: number, kind: "repair" | "merge", { head, check }: Task, attempts: number) {
+async function fix(repository: string, pr: number, kind: "repair" | "merge", { head, check }: Task, attempts: number): Promise<Ended> {
   const repo = `${settings.owner}/${repository}`;
   const about = { repository, pr, check };
   await handOver(kind === "merge" ? { ...about, merge: { started: true } } : { ...about, bump: { started: true } });
-  let result: Fixed;
+  let outcome: { repaired: Repaired } | { merged: Merged } | { skipped: string } | { failure: string };
   try {
     if (attempts > 2) throw new Refused("it was interrupted twice");
-    result =
-      kind === "merge"
-        ? { ...about, merge: { merged: await merge(STATE, repo, pr, head) } }
-        : { ...about, bump: { repaired: await repair(STATE, repo, pr, head) } };
+    outcome = kind === "merge" ? { merged: await merge(STATE, repo, pr, head) } : { repaired: await repair(STATE, repo, pr, head) };
   } catch (error) {
-    const outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
-    result = kind === "merge" ? { ...about, merge: outcome } : { ...about, bump: outcome };
+    outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
   }
-  await handOver(result);
+  return ended(outcome, await handOver({ ...about, [kind === "merge" ? "merge" : "bump"]: outcome } as Fixed));
 }
 
-async function work({ repository, pr, wanted }: Request, attempts: number): Promise<void> {
+async function work({ repository, pr, wanted }: Request, attempts: number): Promise<Ended> {
   if ("repair" in wanted) return fix(repository, pr, "repair", wanted.repair, attempts);
   if ("merge" in wanted) return fix(repository, pr, "merge", wanted.merge, attempts);
   const repo = `${settings.owner}/${repository}`;
   const about = "apply" in wanted ? { comment: wanted.apply } : { request: wanted.review.comment, check: wanted.review.check };
   if (about.check) await handOver({ repository, pr, ...about, outcome: { started: true } });
   for (let round = 0; ; round++) {
-    let outcome: Result["outcome"];
+    let outcome: Exclude<Result["outcome"], { started: true }>;
     try {
       if (attempts > 2) throw new Refused("it was interrupted twice");
       if (round > 2) throw new Refused("the pull request keeps changing");
@@ -194,9 +240,18 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
     } catch (error) {
       outcome = failure(error);
     }
-    if (await handOver({ repository, pr, ...about, outcome })) return;
+    const handed = await handOver({ repository, pr, ...about, outcome });
+    if (handed !== "outdated") return ended(outcome, handed);
     log("the pull request has moved on");
   }
+}
+
+/** What the dashboard shows of a request. */
+function describe(request: Request | z.infer<typeof Issue>, id: string, attempt: number): Omit<Job, "started"> {
+  const about = { id: request.id ?? id, attempt };
+  if ("issue" in request) return { ...about, kind: "directions", repository: settings.directions.repository, number: request.issue };
+  const kind = "repair" in request.wanted ? "repair" : "merge" in request.wanted ? "merge" : "apply" in request.wanted ? "apply" : "review";
+  return { ...about, kind, repository: request.repository, number: request.pr };
 }
 
 async function serve(): Promise<never> {
@@ -204,13 +259,16 @@ async function serve(): Promise<never> {
   const longest = Math.max(settings.limits.job, settings.repair.job) * 2 + settings.limits.patience;
   const pull = { batch_size: 1, visibility_timeout_ms: longest * 1000 };
   setting("RESULTS_SECRET");
+  report();
   log("waiting for requests");
   while (true) {
     try {
       const messages = await queue("pull", pull);
-      for (const { body, attempts, lease_id } of messages) {
+      for (const { id, body, attempts, lease_id } of messages) {
         const request = z.union([Issue, Request]).parse(JSON.parse(body));
-        await ("issue" in request ? answer(request.issue, attempts) : work(request, attempts));
+        await track(describe(request, id, attempts), () =>
+          "issue" in request ? answer(request.issue, attempts) : work(request, attempts),
+        );
         await queue("ack", { acks: [{ lease_id }], retries: [] });
       }
       if (!messages.length) await Bun.sleep(PAUSE);

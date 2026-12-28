@@ -6,11 +6,17 @@ import { App } from "@octokit/app";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { verify } from "@octokit/webhooks-methods";
 import languages from "../../REVIEWER-LANG.json";
+import { type Asked, Dashboard, type Status } from "./dashboard.ts";
+import page from "./dashboard.html";
+
+export { Dashboard };
 
 type Language = "en" | "ja";
 
 /** What is put in the queue, as JSON. The server reads it. */
 interface Wanted {
+  /** By which the dashboard knows it. */
+  id: string;
   repository: string;
   pr: number;
   /** A review, with the comment that asked for it if one did, the change that a comment of a review proposes, the repair of a dependency bump, or main merged into it. */
@@ -77,6 +83,7 @@ export interface Env {
   WEBHOOK_SECRET: string;
   RESULTS_SECRET: string;
   REQUESTS: Queue<string>;
+  DASHBOARD: DurableObjectNamespace<Dashboard>;
 }
 
 /** The labels of a pull request that is reviewed without being asked for. */
@@ -93,16 +100,40 @@ const MERGE = "AI merge";
 /** A pull request whose checks fail in the merge queue is brought back there no more often than this. */
 const RETURNS = 2;
 
+/** The page of the dashboard loads nothing from elsewhere. */
+const PAGE = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options": "nosniff",
+};
+
+/** There is one dashboard for all projects. */
+const dashboard = (env: Env) => env.DASHBOARD.get(env.DASHBOARD.idFromName("dashboard"));
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
     // Somebody with a browser.
-    if (request.method !== "POST") return Response.redirect("https://github.com/FormalizedFormalLogic/automation", 302);
-    const results = new URL(request.url).pathname === "/results";
+    if (request.method !== "POST") {
+      if (pathname === "/dashboard") return new Response(page, { headers: PAGE });
+      if (pathname === "/dashboard/state.json") {
+        return Response.json(await dashboard(env).state(), { headers: { "Cache-Control": "no-store" } });
+      }
+      return Response.redirect("https://github.com/FormalizedFormalLogic/automation", 302);
+    }
+    const status = pathname === "/status";
+    // What comes from the server, and not from GitHub.
+    const results = status || pathname === "/results";
     const payload = await request.text();
     const secret = results ? env.RESULTS_SECRET : env.WEBHOOK_SECRET;
     const signature = request.headers.get(results ? "X-Signature-256" : "X-Hub-Signature-256") ?? "";
     if (!signature || !(await verify(secret, payload, signature))) {
       return new Response("bad signature\n", { status: 401 });
+    }
+    if (status) {
+      await dashboard(env).report(JSON.parse(payload) as Status);
+      return Response.json({});
     }
     const app = createApp(env);
     try {
@@ -288,6 +319,7 @@ function isBump(pull: { head: { ref: string; repo: { id: number } | null }; base
 interface Waiting {
   id: string;
   number: number;
+  title: string;
   isDraft: boolean;
   isCrossRepository: boolean;
   headRefOid: string;
@@ -296,7 +328,7 @@ interface Waiting {
   autoMergeRequest: { enabledAt: string } | null;
   timelineItems: { nodes: { __typename: string; createdAt?: string; reason?: string; actor?: { __typename: string } | null }[] };
 }
-const WAITING = `id number isDraft isCrossRepository headRefOid headRefName mergeable autoMergeRequest { enabledAt }
+const WAITING = `id number title isDraft isCrossRepository headRefOid headRefName mergeable autoMergeRequest { enabledAt }
   timelineItems(last: 50, itemTypes: [AUTO_MERGE_ENABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT]) { nodes {
     __typename
     ... on AutoMergeEnabledEvent { createdAt actor { __typename } }
@@ -346,8 +378,8 @@ async function unblock(app: App, repository: string, env: Env): Promise<void> {
       continue;
     }
     const { data: run } = await github.rest.checks.create({ ...check, status: "queued" });
-    const wanted: Wanted = { repository, pr: pull.number, wanted: { merge: { head: pull.headRefOid, check: run.id } } };
-    await env.REQUESTS.send(JSON.stringify(wanted), { contentType: "text" });
+    const about = { kind: "merge", repository, number: pull.number, title: pull.title } as const;
+    await enqueue(env, { repository, pr: pull.number, wanted: { merge: { head: pull.headRefOid, check: run.id } } }, about);
   }
 }
 
@@ -529,6 +561,14 @@ async function resolve(github: Octokit, target: { owner: string; repo: string },
   await github.graphql(mutation, { id: thread.id });
 }
 
+/** Put a request in the queue. As text, since a queue read over HTTP delivers JSON encoded in base64. */
+async function enqueue(env: Env, wanted: Omit<Wanted, "id"> | { issue: number }, about: Omit<Asked, "id">): Promise<void> {
+  const id = crypto.randomUUID();
+  await env.REQUESTS.send(JSON.stringify({ id, ...wanted }), { contentType: "text" });
+  // The request is in the queue: that it is not shown must not make GitHub deliver the webhook again.
+  await settled(dashboard(env).ask({ id, ...about }));
+}
+
 function createApp(env: Env): App {
   const app = new App({
     appId: env.APP_ID,
@@ -537,20 +577,20 @@ function createApp(env: Env): App {
     Octokit,
   });
 
-  // As text, since a queue read over HTTP delivers JSON encoded in base64.
-  const ask = (wanted: Wanted) => env.REQUESTS.send(JSON.stringify(wanted), { contentType: "text" });
+  const ask = (wanted: Omit<Wanted, "id"> | { issue: number }, about: Omit<Asked, "id">) => enqueue(env, wanted, about);
 
   // Put a review in the queue, with a check on the pull request that shows how far it is.
   const askReview = async (
     github: Octokit,
     repository: string,
-    pull: { number: number; head: { sha: string }; user: { login: string } | null },
+    pull: { number: number; title: string; head: { sha: string }; user: { login: string } | null },
     review: { language: Language | null; comment?: number; message: string },
   ) => {
     const target = { owner: env.OWNER, repo: repository };
     const { data: check } = await github.rest.checks.create({ ...target, name: "AI review", head_sha: pull.head.sha, status: "queued" });
     const language = review.language ?? (languages as Record<string, Language>)[pull.user?.login ?? ""] ?? "en";
-    await ask({ repository, pr: pull.number, wanted: { review: { ...review, language, check: check.id } } });
+    const about = { kind: "review", repository, number: pull.number, title: pull.title } as const;
+    await ask({ repository, pr: pull.number, wanted: { review: { ...review, language, check: check.id } } }, about);
   };
 
   app.webhooks.on("issue_comment.created", async ({ payload }) => {
@@ -595,7 +635,7 @@ function createApp(env: Env): App {
     const target = { owner: env.OWNER, repo: repository.name };
     const github = await client(app, installation.id, target.repo, { issues: "write" });
     if (await hasPullRequest(github, target, issue.number)) return;
-    await env.REQUESTS.send(JSON.stringify({ issue: issue.number }), { contentType: "text" });
+    await ask({ issue: issue.number }, { kind: "directions", repository: target.repo, number: issue.number, title: issue.title });
     await github.rest.reactions.createForIssue({ ...target, issue_number: issue.number, content: "eyes" });
   });
 
@@ -625,7 +665,8 @@ function createApp(env: Env): App {
       return;
     }
     const { data: check } = await github.rest.checks.create({ ...target, name, head_sha: suite.head_sha, status: "queued" });
-    await ask({ repository: target.repo, pr: pull.number, wanted: { repair: { head: suite.head_sha, check: check.id } } });
+    const about = { kind: "repair", repository: target.repo, number: pull.number, title: pull.title } as const;
+    await ask({ repository: target.repo, pr: pull.number, wanted: { repair: { head: suite.head_sha, check: check.id } } }, about);
   });
 
   // The answer to a point of a review.
@@ -646,7 +687,10 @@ function createApp(env: Env): App {
     const { data: point } = await github.rest.pulls.getReviewComment({ ...target, comment_id: comment.in_reply_to_id });
     // Only a point of ours can be accepted or rejected, and the App cannot commit to a fork.
     const possible = point.user?.login === "ffl-automaton[bot]" && (rejected || pull.head.repo?.id === repository.id);
-    if (possible && !rejected) await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id } });
+    if (possible && !rejected) {
+      const about = { kind: "apply", repository: target.repo, number: pull.number, title: pull.title } as const;
+      await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id } }, about);
+    }
     // The comment itself is the memory of a rejection. The server takes only those with this reaction.
     const content = possible ? "eyes" : "confused";
     await github.rest.reactions.createForPullRequestReviewComment({ ...target, comment_id: comment.id, content });

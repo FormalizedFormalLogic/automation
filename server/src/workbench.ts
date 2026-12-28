@@ -6,8 +6,9 @@ import { join, normalize } from "node:path";
 import { Refused } from "./evidence.ts";
 import { LeanError, type Project } from "./lean.ts";
 import { ask, type Model } from "./models.ts";
+import { log, step } from "./progress.ts";
 import { Repair } from "./prompts.ts";
-import { apply, log, reader } from "./review.ts";
+import { apply, reader } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
 
@@ -48,6 +49,7 @@ export class Workbench {
     try {
       if (output) return false;
       log("building");
+      step("building the project");
       await this.project.audit(this.changes, [...this.deleted]);
       return true;
     } catch (error) {
@@ -60,11 +62,12 @@ export class Workbench {
     }
   }
 
-  /** Ask until the project passes, and return the answer that did it. `builds` is whether it passes already. */
-  async work(model: Model, name: string, prompt: (builds: boolean, failed: Failed) => string, rounds: number, deadline: number, builds = false): Promise<Repair> {
+  /** Ask until the project passes, and return the answer that did it. `builds` is whether it passes already. The dashboard shows `doing`. */
+  async work(model: Model, doing: string, prompt: (builds: boolean, failed: Failed) => string, rounds: number, deadline: number, builds = false): Promise<Repair> {
     let failed: Failed = null;
     for (let i = 0; i < rounds && Date.now() < deadline; i++) {
-      const proposal: Repair = await this.project.explore(`explore-${name}-${++this.steps}`, (lean) =>
+      step(`${doing}, round ${i + 1} of at most ${rounds}`);
+      const proposal: Repair = await this.project.explore(`explore-${++this.steps}`, (lean) =>
         ask(model, prompt(builds, failed), Repair, {
           workspace: this.workspace,
           packages: join(this.project.path, ".lake/packages"),
