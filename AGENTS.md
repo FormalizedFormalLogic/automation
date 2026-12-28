@@ -2,9 +2,10 @@
 
 This repository holds what the FormalizedFormalLogic projects share for working with agents. The directions say how Lean code is written, how existing code is improved, and how work lands. Workflows the projects call are kept here as well. There is no Lean code.
 
-You are here for one of two reasons:
+You are here for one of three reasons:
 
 - **You work in another project that refers to this repository.** Read the next three sections. This repository is read-only for you; what it should say is [proposed as an issue](#proposing-a-change).
+- **You were asked to organize a repository from elsewhere** so that one of the projects can take it in. Read [organize.md](directions/organize.md), and what the next two sections name for it. This repository is read-only for you here as well.
 - **You were asked to change these directions.** Go to [Editing this repository](#editing-this-repository).
 
 ## What to read
@@ -15,8 +16,9 @@ Read the whole file before starting, not only the section that looks relevant: t
 | --- | --- |
 | write or change any Lean code | [style.md](directions/style.md), and the file of the field below |
 | refactor, simplify, rename or move existing code | also [refactor.md](directions/refactor.md) |
+| organize an external repository that is to be taken in | [organize.md](directions/organize.md), [style.md](directions/style.md), [refactor.md](directions/refactor.md), and the file of the field below |
 | claim an issue, commit, open a pull request, or answer a review | [contributing.md](directions/contributing.md) |
-| review a change | all three, and the file of the field. In contributing.md, "Reviewing your own diff" is the checklist; [review.md](directions/review.md) says what is worth reporting and how |
+| review a change | style.md, refactor.md and contributing.md, and the file of the field. In contributing.md, "Reviewing your own diff" is the checklist; [review.md](directions/review.md) says what is worth reporting and how |
 
 | if the code is about | read as well |
 | --- | --- |
