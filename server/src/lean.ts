@@ -91,6 +91,8 @@ if ! diff -u /tmp/root "$library.lean"; then
   echo "error: $library.lean does not import exactly the modules there are; the difference is above"
   exit 1
 fi
+# Without Forgive, a sorry is still a warning, which has failed the build above.
+[ -d .lake/packages/Forgive ] || exit 0
 lake exe forgive "$library" --json /tmp/forgive.json
 python3 -I -c 'import json; exit("sorryAx" in json.load(open("/tmp/forgive.json"))["axiomsUsed"] and "error: sorry is used")'`;
 
@@ -204,7 +206,8 @@ export class Project {
   /** Build modules of the dependencies, and the programs of theirs that `audit` runs. */
   async buildDependencies(modules: string[]): Promise<void> {
     const place = this.place(["--bind", this.path, "/work"], true);
-    const targets = ["@mathlib/mk_all", "@Forgive/forgive", ...modules.map((name) => `+${name}`)];
+    const forgive = existsSync(join(this.path, ".lake/packages/Forgive")) ? ["@Forgive/forgive"] : [];
+    const targets = ["@mathlib/mk_all", ...forgive, ...modules.map((name) => `+${name}`)];
     await this.run("building the dependencies", place, 'shift\nlake build "$@"', { timeout: this.limits.build, trusted: true, known: true, args: targets });
   }
 

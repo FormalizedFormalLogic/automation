@@ -46,7 +46,7 @@ jobs:
     uses: FormalizedFormalLogic/automation/.github/workflows/pr-title.yml@main
 ```
 
-- [`update-deps.yml`](.github/workflows/update-deps.yml) moves the dependency pins of a project, on one branch behind one pull request labelled `update-deps`, and queues its merge, which GitHub performs once the required checks are green. A requirement in `lakefile.toml` that follows `master` or `main` is updated, and one pinned to a release tag moves with the toolchain. Pushes made without the organization's GitHub App (`BOT_APP_ID`, `BOT_APP_PRIVATE_KEY`) start no checks.
+- [`update-deps.yml`](.github/workflows/update-deps.yml) moves the dependency pins of a project, on one branch behind one pull request labelled `update-deps`, and queues its merge, which GitHub performs once the required checks are green. A requirement in `lakefile.toml` that follows `master` or `main` is updated, and one pinned to a release tag moves with the toolchain. If none follows a branch, the toolchain is the latest stable release of Lean, never a release candidate, as soon as every pinned requirement has a tag for it. With `merge: false` under `with:`, the merge is left to a human. Pushes made without the organization's GitHub App (`BOT_APP_ID`, `BOT_APP_PRIVATE_KEY`) start no checks.
 
 ```yaml
 name: Update dependencies
@@ -80,7 +80,7 @@ A pull request labelled `statement-formalized`, `proof-formalized` or `refactor`
 
 ## Dependency updates
 
-When the checks of the pull request that `update-deps.yml` opened fail, the project is repaired by the same worker and server, without being asked: they commit to its branch what builds with the new dependencies, and it merges itself once the checks are green. The check "AI repair" shows how far that is. If a dependency has to be repaired first, nothing happens until the next update. If it cannot be done, a comment says why, and running the failed checks again has it tried again.
+When the checks of the pull request that `update-deps.yml` opened fail, the project is repaired by the same worker and server, without being asked: they commit to its branch what builds with the new dependencies, and it merges itself once the checks are green, unless its merge was left to a human. The check "AI repair" shows how far that is. If a dependency has to be repaired first, nothing happens until the next update. If it cannot be done, a comment says why, and running the failed checks again has it tried again.
 
 ## Merging
 

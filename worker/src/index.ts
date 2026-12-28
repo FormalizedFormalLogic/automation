@@ -251,7 +251,7 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
   return true;
 }
 
-/** Commit the repair of a dependency bump, which then merges itself, or say why there is none. */
+/** Commit the repair of a dependency bump, which then merges itself if it was to, or say why there is none. */
 async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): Promise<boolean> {
   if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
   const target = { owner: env.OWNER, repo: repository };
@@ -297,15 +297,19 @@ async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): 
       },
     },
   );
-  // Usually it is queued since the pull request was opened. GitHub refuses if nothing is required of the
-  // pull request, and merges only once the required checks are green.
-  await settled(
-    github.graphql(
-      `mutation ($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { clientMutationId } }`,
-      { id: pull.node_id },
-    ),
-  );
-  await settled(say(`Repaired in ${made.commit.oid}, by an AI agent. It is merged once the checks are green.\n\n${summary}`));
+  // It is queued since the pull request was opened, unless the project or somebody left the merge to a
+  // human. GitHub merges only once the required checks are green.
+  const queued = pull.auto_merge !== null;
+  if (queued) {
+    await settled(
+      github.graphql(
+        `mutation ($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { clientMutationId } }`,
+        { id: pull.node_id },
+      ),
+    );
+  }
+  const next = queued ? "It is merged once the checks are green." : "Merging it is left to a human.";
+  await settled(say(`Repaired in ${made.commit.oid}, by an AI agent. ${next}\n\n${summary}`));
   await conclude("success", "Repaired", `in ${made.commit.oid}`);
   return true;
 }

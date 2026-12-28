@@ -6,6 +6,11 @@ name: Update dependencies
 
 on:
   workflow_call:
+    inputs:
+      merge:
+        description: Queue the merge of the pull request, instead of leaving it to a human
+        type: boolean
+        default: true
     secrets:
       BOT_APP_PRIVATE_KEY:
         required: false
@@ -33,6 +38,14 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token || github.token }}
 
+      - name: Find the default branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          set -euo pipefail
+          base=$(gh repo view "$GITHUB_REPOSITORY" --json defaultBranchRef --jq .defaultBranchRef.name)
+          echo "BASE=$base" >> "$GITHUB_ENV"
+
       - name: Find the open pull request
         id: pr
         env:
@@ -52,11 +65,13 @@ jobs:
             git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
             git switch --force-create "$BRANCH" "origin/$BRANCH"
           else
-            git switch --force-create "$BRANCH" origin/main
+            git switch --force-create "$BRANCH" "origin/$BASE"
           fi
 
       # A requirement following `master` or `main` is updated; one pinned to a release tag names a
-      # toolchain and moves with ours. The first followed one is where the toolchain comes from.
+      # toolchain and moves with ours. The first followed one is where the toolchain comes from. If none is
+      # followed, it is the latest stable release of Lean, once every pinned one has a tag for it.
+      # The manifest writes a name that is no identifier as `«doc-gen4»`.
       - name: Read the dependencies
         run: |
           python3 - <<'PYTHON' >> "$GITHUB_ENV"
@@ -70,10 +85,35 @@ jobs:
           print("TOOLCHAIN_PINNED=" + " ".join(pinned))
           PYTHON
 
-      - name: Take the upstream toolchain
+      - name: Take the latest stable toolchain
+        if: env.FOLLOWED == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
         run: |
           set -euo pipefail
-          url=$(jq -r --arg p "${FOLLOWED%% *}" '.packages[] | select(.name == $p) | .url' lake-manifest.json)
+          tag=$(gh api repos/leanprover/lean4/releases/latest --jq .tag_name)
+          if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the latest release of Lean, $tag, is not a stable version"
+            exit 1
+          fi
+          toolchain="leanprover/lean4:$tag"
+          for package in $TOOLCHAIN_PINNED; do
+            url=$(jq -r --arg p "$package" '.packages[] | select((.name | gsub("[«»]"; "")) == $p) | .url' lake-manifest.json)
+            repo=${url#https://github.com/}
+            theirs=$(curl -fsSL "https://raw.githubusercontent.com/${repo%.git}/$tag/lean-toolchain" || true)
+            if [ "$theirs" != "$toolchain" ]; then
+              echo "$package is not ready for $tag; staying on $(cat lean-toolchain)"
+              exit 0
+            fi
+          done
+          echo "$toolchain" > lean-toolchain
+          echo "the toolchain is $toolchain, the latest stable release"
+
+      - name: Take the upstream toolchain
+        if: env.FOLLOWED != ''
+        run: |
+          set -euo pipefail
+          url=$(jq -r --arg p "${FOLLOWED%% *}" '.packages[] | select((.name | gsub("[«»]"; "")) == $p) | .url' lake-manifest.json)
           first=${url#https://github.com/}
           curl -fsSL "https://raw.githubusercontent.com/$first/master/lean-toolchain" -o lean-toolchain
           echo "the toolchain is $(cat lean-toolchain), taken from $first"
@@ -85,7 +125,7 @@ jobs:
           set -euo pipefail
           tag=$(cut -d: -f2 lean-toolchain)
           for package in $TOOLCHAIN_PINNED; do
-            url=$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .url' lake-manifest.json)
+            url=$(jq -r --arg p "$package" '.packages[] | select((.name | gsub("[«»]"; "")) == $p) | .url' lake-manifest.json)
             found=$(git ls-remote --tags "$url" "refs/tags/$tag")
             if [ -z "$found" ]; then
               echo "$package: $url has no tag $tag; leaving its pin alone"
@@ -103,7 +143,7 @@ jobs:
         id: rev
         run: |
           set -euo pipefail
-          pin() { jq -r --arg p "$2" '.packages[] | select(.name == $p) | .rev' "$1"; }
+          pin() { jq -r --arg p "$2" '.packages[] | select((.name | gsub("[«»]"; "")) == $p) | .rev' "$1"; }
           before="$RUNNER_TEMP/manifest-before.json"
           cp lake-manifest.json "$before"
           # shellcheck disable=SC2086 # lists of package names, deliberately split
@@ -113,7 +153,7 @@ jobs:
             old=$(pin "$before" "$package")
             new=$(pin lake-manifest.json "$package")
             [ "$old" != "$new" ] || continue
-            url=$(jq -r --arg p "$package" '.packages[] | select(.name == $p) | .url' lake-manifest.json)
+            url=$(jq -r --arg p "$package" '.packages[] | select((.name | gsub("[«»]"; "")) == $p) | .url' lake-manifest.json)
             rows="${rows:+$rows$'\n'}| \`$package\` | \`${old:0:7}\` | [\`${new:0:7}\`](${url%.git}/compare/$old...$new) |"
             echo "$package: $old -> $new"
           done
@@ -160,23 +200,23 @@ jobs:
           if [ -n "$PR_NUMBER" ]; then
             gh pr edit "$PR_NUMBER" --title "$TITLE" --body "$BODY"
           else
-            url=$(gh pr create --base main --head "$BRANCH" --label "$LABEL" --title "$TITLE" --body "$BODY")
+            url=$(gh pr create --base "$BASE" --head "$BRANCH" --label "$LABEL" --title "$TITLE" --body "$BODY")
             PR_NUMBER=${url##*/}
           fi
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Queue the merge
-        if: steps.push.outputs.pushed == 'true'
+        if: steps.push.outputs.pushed == 'true' && inputs.merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           NUMBER: ${{ steps.open.outputs.number }}
         run: |
           set -euo pipefail
           # Without required checks `--auto` merges at once, before the build has said anything.
-          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" \
+          required=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/$BASE" \
             --jq '[.[] | select(.type == "required_status_checks")] | length')
           if [ "$required" = 0 ]; then
-            echo "::warning::main has no required status checks; the merge of #$NUMBER stays a human's"
+            echo "::warning::$BASE has no required status checks; the merge of #$NUMBER stays a human's"
             exit 0
           fi
           gh pr merge "$NUMBER" --squash --auto
