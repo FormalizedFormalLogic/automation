@@ -22,7 +22,7 @@ Whenever it begins something else, and every minute, it reports to the worker wh
 
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/progress.ts`](src/progress.ts) keeps what is reported; [`src/turns.ts`](src/turns.ts) has the requests wait for each other; [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/progress.ts`](src/progress.ts) keeps what is reported, and [`src/log.ts`](src/log.ts) sets up the log, which [LogTape](https://logtape.org) writes; [`src/turns.ts`](src/turns.ts) has the requests wait for each other; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 
@@ -46,7 +46,19 @@ docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> merge
    - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
 2. `docker compose up -d --build`. It starts again with the machine, and `docker compose logs -f` shows what it does.
 
-The volume `state` holds the toolchains, the cache of Lake and a record of each review. It can be deleted while the server is stopped.
+The volume `state` holds the toolchains, the cache of Lake, a record of each review, and the log. It can be deleted while the server is stopped.
+
+## Its log
+
+What the server does and what goes wrong is kept in `/state/logs/server.log`. Once that is larger than `megabytes` in [`config.toml`](config.toml) says, it becomes `server.log.1`, in place of the one before, and a new one is begun. Each line is a JSON object with `@timestamp`, `level`, `logger` (the part of the server), `message`, and, while a request is worked on, `job`, `kind`, `repository`, `number` and `attempt`. The level is `WARN` for failures that are reckoned with, such as a build or a model that fails, and `ERROR` for unexpected ones. If Lean or a model failed, `output` has what it said, not only its end; only beyond a million characters is the middle left out. Credentials of the server are blotted out.
+
+```bash
+logs() { docker compose exec -T server cat /state/logs/server.log; }
+logs | jq -r 'select(.level != "INFO") | [."@timestamp", .repository, .number, .message] | @tsv'   # what went wrong
+logs | jq -r 'select(.repository == "Foundation" and .number == 123) | .message, .output // empty'   # one pull request
+```
+
+`docker compose logs` shows the same entries without `output` and the other details, and only of the container there is now.
 
 ## Security
 

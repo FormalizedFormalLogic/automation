@@ -18,7 +18,10 @@ export function sandbox(mounts: string[], directory: string, options: { network:
   ];
 }
 
-export class TimeoutError extends Error {}
+export class TimeoutError extends Error {
+  /** What the command said until then. */
+  output = "";
+}
 
 export interface Finished {
   code: number;
@@ -44,7 +47,7 @@ export async function run(
   }, timeout * 1000);
   try {
     const [stdout, stderr, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
-    if (late) throw new TimeoutError(`no result within ${timeout} s`);
+    if (late) throw Object.assign(new TimeoutError(`no result within ${timeout} s`), { output: stdout + stderr });
     return { code, stdout, stderr };
   } finally {
     clearTimeout(timer);

@@ -2,11 +2,12 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import type { z } from "zod";
 import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
-import { clock, log, step } from "./progress.ts";
+import { clock, step } from "./progress.ts";
 import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
 import settings from "./settings.ts";
 import {
@@ -20,6 +21,8 @@ import {
   type Review,
   writeUp,
 } from "./text.ts";
+
+const logger = getLogger("review");
 
 export { Refused };
 
@@ -82,7 +85,7 @@ export async function settle(finding: Finding, tools: Tools, repairs = settings.
     return { ...finding, checked: true };
   } catch (error) {
     if (!(error instanceof LeanError)) throw error;
-    log(`rejected: ${finding.file}:${finding.line}: ${error.message.slice(-400)}`);
+    logger.warn("rejected: {file}:{line}", { file: finding.file, line: finding.line, finding, output: error.message });
     if (!repairs) return null;
     const prompt = repairPrompt(finding, error.message, tools.language);
     const [repaired] = (await tools.ask(prompt, Findings)).findings;
@@ -94,11 +97,11 @@ export async function findPoints(tools: Tools): Promise<Point[]> {
   const deadline = clock() + settings.limits.job * 1000;
   step("looking for points");
   const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message, tools.lean), Findings);
-  log(`${findings.length} candidates`);
+  logger.info("{count} candidates", { count: findings.length });
   if (!findings.length) return [];
   step(`trying to refute ${findings.length} candidates`);
   const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message, tools.lean), Verdicts);
-  for (const verdict of verdicts) log(`verdict ${JSON.stringify(verdict)}`);
+  for (const verdict of verdicts) logger.info("verdict {verdict}", { verdict });
   const points: Point[] = [];
   const selected = select(findings, verdicts);
   for (const [index, finding] of selected.entries()) {
@@ -117,7 +120,7 @@ async function tryBuild(project: Project, base: string, head: string): Promise<s
     return null;
   } catch (error) {
     if (!(error instanceof LeanError)) throw error;
-    log(`no Lean: ${error.message}`);
+    logger.warn("it goes on without Lean", { output: error.message });
     const plain = !error.message.includes("\n") && error.message.length < 100;
     return plain ? error.message : "the pull request does not build here";
   }
@@ -146,11 +149,10 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
   const project = new Project(state, repo, job, settings.limits);
   try {
     const { head, evidence } = await pullRequest(repo, pr);
-    log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing`);
+    logger.info("{repo}#{pr} at {head}: preparing", { repo, pr, head });
     step("preparing the project");
     const base = await project.prepare(pr, head);
     const diff = await collect(project, { base, head, evidence }, workspace);
-    log("building");
     step("building the pull request");
     const problem = await tryBuild(project, base, head);
 
@@ -181,14 +183,13 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
 
 /** Let the first model do it that can. */
 export async function withModel<T>(use: (model: Model, name: string) => Promise<T>): Promise<T> {
-  log("asking");
+  logger.info("asking");
   for (const key of settings.models) {
     const model = settings.model[key]!;
     try {
       return await use(model, model.name ?? key);
     } catch (error) {
       if (!(error instanceof ModelError)) throw error;
-      log(`${key} failed: ${error.message}`);
     }
   }
   throw new Refused("no model gave an answer");

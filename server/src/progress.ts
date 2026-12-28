@@ -4,12 +4,9 @@
 // may show this machine, and go to the log only.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { getLogger, withContext } from "@logtape/logtape";
 
-/** A line of the log, which says what it is about, since the jobs done at the same time mix there. */
-export function log(text: string) {
-  const job = own.getStore()?.job;
-  console.error(`${new Date().toISOString().slice(11, 19)} ${job ? `${job.repository}#${job.number}: ` : ""}${text}`);
-}
+const logger = getLogger("job");
 
 /** One request from the queue. Times are in milliseconds since 1970. */
 export interface Job {
@@ -55,8 +52,9 @@ export function onChange(report: () => void) {
   changed = report;
 }
 
-/** Say what is done from now on. Outside `track` this does nothing. */
+/** Say what is done from now on. Outside `track` it is only logged. */
 export function step(name: string) {
+  logger.info("{step}", { step: name });
   const job = own.getStore()?.job;
   if (!job) return;
   job.steps.push({ name, since: Date.now() });
@@ -84,17 +82,23 @@ export async function waiting<T>(name: string, wait: Promise<T>): Promise<T> {
 /** The time in milliseconds, for the limits of a job: it stands still while the job waits for another. */
 export const clock = () => Date.now() - (own.getStore()?.waited ?? 0);
 
-/** Do a job. If it throws, it has not ended: its request comes again. */
+/** Do a job. If it throws, it has not ended: its request comes again. What is logged meanwhile says which job it is about. */
 export async function track(job: Omit<Job, "started">, work: () => Promise<Ended>): Promise<void> {
   const started = { ...job, started: Date.now() };
   const running = { ...started, steps: [] };
-  status.running = [...status.running, running];
-  changed();
-  try {
-    const ended = await own.run({ job: running, waited: 0 }, work);
-    status.recent = [...status.recent, { ...started, ...ended, finished: Date.now() }].slice(-RECENT);
-  } finally {
-    status.running = status.running.filter((one) => one !== running);
+  const { id, ...about } = job;
+  await withContext({ job: id, ...about }, async () => {
+    logger.info("{kind}: started", about);
+    status.running = [...status.running, running];
     changed();
-  }
+    try {
+      const ended = await own.run({ job: running, waited: 0 }, work);
+      const seconds = Math.round((Date.now() - started.started) / 1000);
+      logger[ended.result === "failed" ? "warn" : "info"]("{kind}: {result}: {text}", { ...about, ...ended, seconds });
+      status.recent = [...status.recent, { ...started, ...ended, finished: Date.now() }].slice(-RECENT);
+    } finally {
+      status.running = status.running.filter((one) => one !== running);
+      changed();
+    }
+  });
 }

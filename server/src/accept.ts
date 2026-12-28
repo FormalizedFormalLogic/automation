@@ -1,13 +1,16 @@
 // Make the change of a point that a maintainer accepted, on the pull request as it is now.
 
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { reviewComment, Refused } from "./evidence.ts";
 import { LeanError } from "./lean.ts";
-import { log, step } from "./progress.ts";
+import { step } from "./progress.ts";
 import { acceptPrompt, Change } from "./prompts.ts";
 import { opened, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { type Edit, type Outcome, recordOf, tame } from "./text.ts";
+
+const logger = getLogger("accept");
 
 /** Files to commit on top of `head`, with their contents in base64. */
 export interface Commit {
@@ -43,7 +46,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
         return await attempt(edits);
       } catch (error) {
         if (!(error instanceof LeanError)) throw error;
-        log(`what was proposed no longer works: ${error.message.slice(-400)}`);
+        logger.warn("what was proposed no longer works", { edits, output: error.message });
       }
     }
     return withModel(async (model) => {
@@ -56,7 +59,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
           return await attempt(change.edits);
         } catch (error) {
           if (!(error instanceof LeanError)) throw error;
-          log(`rejected: ${error.message.slice(-400)}`);
+          logger.warn("rejected", { edits: change.edits, output: error.message });
           failed = { edits: change.edits, error: error.message };
         }
       }

@@ -3,14 +3,17 @@
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, Project } from "./lean.ts";
-import { clock, log, step } from "./progress.ts";
+import { clock, step } from "./progress.ts";
 import { bumpPrompt } from "./prompts.ts";
 import { inLibrary, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
 import { Workbench } from "./workbench.ts";
+
+const logger = getLogger("repair");
 
 /** A commit to make on top of `head`, with the contents of its files in base64. */
 export interface Repaired {
@@ -48,7 +51,7 @@ async function upstream(project: Project, base: string, head: string, directory:
     } catch (error) {
       // An old commit that is gone from the history is no reason to give up.
       if (!(error instanceof LeanError)) throw error;
-      log(`no changes of ${name}: ${error.message.slice(-200)}`);
+      logger.warn("no changes of {name}", { name, output: error.message });
     }
   }
 }
@@ -75,7 +78,7 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
   try {
     const { head, open, evidence } = await pullRequest(repo, pr);
     if (!open || (wanted && head !== wanted)) throw new Skipped("the pull request has moved on");
-    log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing the repair`);
+    logger.info("{repo}#{pr} at {head}: preparing the repair", { repo, pr, head });
     step("preparing the project");
     const base = await project.clone(pr, head);
     const ours = inLibrary(project.library);
@@ -89,13 +92,11 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
     await upstream(project, base, head, join(workspace, "upstream"));
 
     const tree = join(workspace, "head");
-    log("building the dependencies");
     step("building the dependencies");
     try {
       await project.buildDependencies(await imported(project, tree));
     } catch (error) {
       if (!(error instanceof LeanError)) throw error;
-      log(`the dependencies: ${error.message.slice(-1000)}`);
       throw new Skipped("a dependency does not build with these pins, and has to be repaired first");
     }
 
@@ -114,12 +115,12 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
         };
       };
       const repaired = await attempt(false, limits.rounds);
-      log("repaired; aligning with the dependencies");
+      logger.info("repaired; aligning with the dependencies");
       try {
         return await attempt(true, limits.alignments);
       } catch (error) {
         // What builds is not given up for what would only be nicer, and often there is nothing to align.
-        log(`not aligned: ${error}`);
+        logger.info("not aligned: {reason}", { reason: String(error) });
         return repaired;
       }
     });
