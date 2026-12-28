@@ -72,7 +72,7 @@ The exception is the pull request of the `update-deps` workflow, which is opened
 
 ## Pull request titles
 
-Pull requests are squash-merged, so the title becomes the commit on `main`. Issue titles follow the same rules.
+Pull requests are squash-merged, so the title becomes the commit on `main`. Issue titles follow the same rules, except that they carry no type: `Zorn's lemma`, not `add: Zorn's lemma`. The type sorts the commits on `main`, and an issue is not one.
 
 ```
 <type>: <subject>
