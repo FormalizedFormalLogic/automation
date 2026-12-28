@@ -8,7 +8,7 @@ If the machine runs out of memory or time while it builds, that says nothing abo
 
 Before each build it looks at how much memory is free, on the machine and below the limit of the container, and has Lean compile only as many modules at once as fit. What starts on the machine later is not foreseen; for that there is the limit, and the building again.
 
-When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. If the maintainer asked for more along with it, the model is always asked, and does both or neither. The change is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
+When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. If the maintainer asked for more along with it, the model is always asked, and does both or neither. The change may be of any size, unlike what a review proposes by itself. It is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
 
 Before each review it collects the points that maintainers rejected with `@ffl-automaton reject`, in all projects, from the comments on GitHub, and gives them to the model with their reasons. Nothing of this is stored here. If a project cannot be read, the log says so and the review goes on without its rejections.
 

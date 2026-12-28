@@ -44,8 +44,8 @@ export const reader = (directory: string): Read => (file) => {
   return readFileSync(path, "utf8");
 };
 
-/** The new text of each edited file. Only existing files that are `allowed` can be edited. */
-export function apply(edits: Edit[], read: Read, allowed: (file: string) => boolean, most: number): Map<string, string> {
+/** The new text of each edited file. Only existing files that are `allowed` can be edited, and at most `most` lines added and removed. */
+export function apply(edits: Edit[], read: Read, allowed: (file: string) => boolean, most = Infinity): Map<string, string> {
   const texts = new Map<string, string>();
   for (const { file, old, new: replacement } of edits) {
     if (!allowed(file)) throw new LeanError(`${file} is not a file that may be edited`);
@@ -138,7 +138,7 @@ export interface Pull {
   read: Read;
   ask<T>(model: Model, prompt: string, schema: z.ZodType<T>): Promise<T>;
   /** The new text of the edited files. Throws `LeanError` if the project does not build with them. */
-  check(proposal: Pick<Finding, "edits" | "demonstration">, most: number): Promise<Map<string, string>>;
+  check(proposal: Pick<Finding, "edits" | "demonstration">, most?: number): Promise<Map<string, string>>;
 }
 
 /** Prepare a pull request for as long as `use` takes. `state` is where toolchains and records are kept. */

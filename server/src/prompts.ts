@@ -238,7 +238,9 @@ ${message}
 - What the comment shows under a name of its own, as a proof that it works, is meant to take the place \
 of the original, under the name of the original.
 - \`edits\` replace text that occurs exactly once in an existing \`.lean\` file of the library, and are \
-applied in order. They may add and remove ${settings.accept.changed_lines} lines in all.
+applied in order. They may be as many and as large as the change needs.
+- The maintainer has decided that the change is made now, in this pull request. That it is large, or that the \
+comment would also leave it to a later pull request, is no reason to return no edits.
 - Afterwards the whole project is built, without warnings or \`sorry\`, and the change is committed. \
 Nobody looks at it before that, so try it with the tools first.
 - If ${message ? "comment and message together ask for" : "the comment proposes"} nothing definite, or it is already done, or it cannot be done, return no \
