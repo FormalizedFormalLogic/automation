@@ -9,7 +9,7 @@ export const log = (text: string) => console.error(`${new Date().toISOString().s
 export interface Job {
   /** The same when the request is delivered again. */
   id: string;
-  kind: "review" | "apply" | "repair" | "directions";
+  kind: "review" | "apply" | "repair" | "merge" | "directions";
   repository: string;
   /** Of the pull request, or of the issue. */
   number: number;

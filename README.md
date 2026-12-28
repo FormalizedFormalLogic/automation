@@ -82,6 +82,12 @@ A pull request labelled `statement-formalized`, `proof-formalized` or `refactor`
 
 When the checks of the pull request that `update-deps.yml` opened fail, the project is repaired by the same worker and server, without being asked: they commit to its branch what builds with the new dependencies, and it merges itself once the checks are green. The check "AI repair" shows how far that is. If a dependency has to be repaired first, nothing happens until the next update. If it cannot be done, a comment says why, and running the failed checks again has it tried again.
 
+## Merging
+
+Queueing a pull request, or enabling auto-merge on it, says that it is finished. If it then cannot be merged, because it conflicts with `main` or its checks fail in the merge queue, the same worker and server merge `main` into its branch, repair what that breaks, and queue it again. Nobody is asked before that, and nobody looks at the result: a comment says what was changed. The check "AI merge" shows how far it is.
+
+To stop it, take the pull request out of the queue or turn auto-merge off. If it cannot be done, a comment says why, and queueing the pull request again has it tried again. Pull requests from forks, and those that change the dependencies or `.github/`, are left to a human.
+
 ## Changing the directions
 
 An issue here with the label `update-direction` gets a pull request by itself, made by the same worker and server, unless somebody is assigned to it. A human reviews and merges it.

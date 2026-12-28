@@ -19,8 +19,8 @@ interface Wanted {
   id: string;
   repository: string;
   pr: number;
-  /** A review, with the comment that asked for it if one did, the change that a comment of a review proposes, with what else is asked for, or the repair of a dependency bump. */
-  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number; message: string } | { repair: { head: string; check: number } };
+  /** A review, with the comment that asked for it if one did, the change that a comment of a review proposes, with what else is asked for, the repair of a dependency bump, or main merged into it. */
+  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number; message: string } | { repair: { head: string; check: number } } | { merge: { head: string; check: number } };
 }
 
 /** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
@@ -47,17 +47,31 @@ interface Answer {
     | { failure: string };
 }
 
+/** How far something is that ends in a commit. If it is skipped, nobody has to know. */
+type Progress<T> = { started: true } | T | { skipped: string } | { failure: string };
+
 /** The same for a dependency bump whose checks failed. */
 interface Fixed {
   repository: string;
   pr: number;
   check: number;
-  bump:
-    | { started: true }
-    | { repaired: { head: string; files: { path: string; contents: string }[]; deleted: string[]; summary: string; author: string } }
-    /** There is nothing to repair, and nobody has to know. */
-    | { skipped: string }
-    | { failure: string };
+  bump: Progress<{ repaired: { head: string; files: { path: string; contents: string }[]; deleted: string[]; summary: string; author: string } }>;
+}
+
+/** The same for a pull request that could not be merged as it was. */
+interface Merged {
+  repository: string;
+  pr: number;
+  check: number;
+  merge: Progress<{
+    merged: {
+      head: string;
+      main: string;
+      /** What differs from main, as GitHub takes it. */
+      tree: ({ path: string; mode: string } & ({ content: string } | { sha: string | null }))[];
+      repair: { summary: string; author: string } | null;
+    };
+  }>;
 }
 
 export interface Env {
@@ -81,6 +95,10 @@ const BUMP = "update-deps";
 const REPAIR = "refactor: Adapt to the updated dependencies";
 /** A repair that passed on our machine and still fails its checks is repaired again no more often than this. */
 const REPAIRS = 2;
+/** The check on a pull request that main is merged into. */
+const MERGE = "AI merge";
+/** A pull request whose checks fail in the merge queue is brought back there no more often than this. */
+const RETURNS = 2;
 
 /** The page of the dashboard loads nothing from elsewhere. */
 const PAGE = {
@@ -94,7 +112,7 @@ const PAGE = {
 const dashboard = (env: Env) => env.DASHBOARD.get(env.DASHBOARD.idFromName("dashboard"));
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
     // Somebody with a browser.
     if (request.method !== "POST") {
@@ -117,16 +135,18 @@ export default {
       await dashboard(env).report(JSON.parse(payload) as Status);
       return Response.json({});
     }
-    const app = createApp(env);
+    const app = createApp(env, context);
     try {
       if (results) {
-        const result = JSON.parse(payload) as Result | Answer | Fixed;
+        const result = JSON.parse(payload) as Result | Answer | Fixed | Merged;
         const done =
           "issue" in result
             ? await propose(app, result, env)
             : "bump" in result
               ? await fix(app, result, env)
-              : await post(app, result, env);
+              : "merge" in result
+                ? await land(app, result, env)
+                : await post(app, result, env);
         return done ? Response.json({}) : new Response("the pull request has moved on\n", { status: 409 });
       }
       await app.webhooks.receive({
@@ -140,6 +160,13 @@ export default {
       console.error(error);
       return new Response("failed\n", { status: 500 });
     }
+  },
+
+  // For what the webhooks missed: one that was not delivered, or a conflict that GitHub had not found yet.
+  async scheduled(_: ScheduledController, env: Env, context: ExecutionContext): Promise<void> {
+    const app = createApp(env, context);
+    const all = await Promise.allSettled(env.REPOSITORIES.map((repository) => unblock(app, repository, env)));
+    for (const one of all) if (one.status === "rejected") console.error(one.reason);
   },
 };
 
@@ -255,9 +282,7 @@ async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): 
     return false;
   }
   const paths = [...files.map(({ path }) => path), ...deleted];
-  const inLibrary = (path: string) =>
-    (path === `${repository}.lean` || path.startsWith(`${repository}/`)) && path.endsWith(".lean") && !path.split("/").includes("..");
-  if (!paths.length || !paths.every(inLibrary)) throw new Error("not only files of the library");
+  if (!paths.length || !paths.every((path) => inLibrary(repository, path))) throw new Error("not only files of the library");
   const { createCommitOnBranch: made } = await github.graphql<{ createCommitOnBranch: { commit: { oid: string } } }>(
     `mutation ($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`,
     {
@@ -288,6 +313,186 @@ async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): 
 /** Whether a pull request is the one of the workflow that updates the dependencies, and not from a fork. */
 function isBump(pull: { head: { ref: string; repo: { id: number } | null }; base: { repo: { id: number } }; labels: { name: string }[] }) {
   return pull.head.ref === BUMP && pull.head.repo?.id === pull.base.repo.id && pull.labels.some(({ name }) => name === BUMP);
+}
+
+/** A pull request, with what happened to its merge. */
+interface Waiting {
+  id: string;
+  number: number;
+  title: string;
+  isDraft: boolean;
+  isCrossRepository: boolean;
+  headRefOid: string;
+  headRefName: string;
+  mergeable: "CONFLICTING" | "MERGEABLE" | "UNKNOWN";
+  autoMergeRequest: { enabledAt: string } | null;
+  timelineItems: { nodes: { __typename: string; createdAt?: string; reason?: string; actor?: { __typename: string } | null }[] };
+}
+const WAITING = `id number title isDraft isCrossRepository headRefOid headRefName mergeable autoMergeRequest { enabledAt }
+  timelineItems(last: 50, itemTypes: [AUTO_MERGE_ENABLED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT]) { nodes {
+    __typename
+    ... on AutoMergeEnabledEvent { createdAt actor { __typename } }
+    ... on AddedToMergeQueueEvent { createdAt actor { __typename } }
+    ... on RemovedFromMergeQueueEvent { createdAt reason }
+  } }`;
+
+/**
+ * Why a pull request that somebody wants merged is not, if that is for us to change. Whoever queues it says that it is
+ * finished. The queue drops it if it cannot be merged there, which takes nothing back, unless something was pushed since.
+ */
+function blocked(pull: Waiting): "conflict" | "checks" | null {
+  if (pull.isDraft || pull.isCrossRepository) return null;
+  const last = pull.timelineItems.nodes.at(-1);
+  if (last?.__typename === "RemovedFromMergeQueueEvent") {
+    if (last.reason === "merge_conflict") return "conflict";
+    if (last.reason === "failed_checks") return "checks";
+  }
+  return pull.autoMergeRequest && pull.mergeable === "CONFLICTING" ? "conflict" : null;
+}
+
+/**
+ * Put what is blocked in the queue, with a check that shows how far it is. `only` chooses among the pull requests. After
+ * a merge GitHub takes a moment to find the conflicts of the others: it is asked again up to `patience` times.
+ */
+async function unblock(app: App, repository: string, env: Env, only: (pull: Waiting) => boolean = () => true, patience = 0): Promise<void> {
+  const target = { owner: env.OWNER, repo: repository };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo, { checks: "write" });
+  const query = `query ($owner: String!, $repo: String!) {
+    repository(owner: $owner, name: $repo) { pullRequests(states: OPEN, last: 50) { nodes { ${WAITING} } } }
+  }`;
+  const look = async () => {
+    const found = await github.graphql<{ repository: { pullRequests: { nodes: Waiting[] } } }>(query, target);
+    return found.repository.pullRequests.nodes.filter(only);
+  };
+  let pulls = await look();
+  for (let i = 0; i < patience && pulls.some((pull) => pull.autoMergeRequest && pull.mergeable === "UNKNOWN"); i++) {
+    await new Promise((done) => setTimeout(done, 5000));
+    pulls = await look();
+  }
+  for (const pull of pulls) {
+    const reason = blocked(pull);
+    if (!reason) continue;
+    const { data: runs } = await github.rest.checks.listForRef({ ...target, ref: pull.headRefOid, check_name: MERGE });
+    const events = pull.timelineItems.nodes;
+    // Once for each time that it was queued or dropped: to queue it again asks for it again.
+    const since = events.findLast(({ createdAt }) => createdAt)?.createdAt ?? pull.autoMergeRequest!.enabledAt;
+    if (runs.check_runs.some(({ status, started_at }) => status !== "completed" || Date.parse(started_at ?? "") > Date.parse(since))) continue;
+
+    const check = { ...target, name: MERGE, head_sha: pull.headRefOid, started_at: new Date().toISOString() };
+    const human = events.findLastIndex(({ actor }) => actor?.__typename === "User");
+    const failures = events.slice(human + 1).filter((event) => event.reason === "failed_checks").length;
+    if (reason === "checks" && failures > RETURNS) {
+      const summary = "The checks keep failing in the merge queue, so this one is left to a human.";
+      await github.rest.checks.create({ ...check, conclusion: "neutral", output: { title: "Left to a human", summary } });
+      await github.rest.issues.createComment({ ...target, issue_number: pull.number, body: summary });
+      continue;
+    }
+    const { data: run } = await github.rest.checks.create({ ...check, status: "queued" });
+    const about = { kind: "merge", repository, number: pull.number, title: pull.title } as const;
+    await enqueue(env, { repository, pr: pull.number, wanted: { merge: { head: pull.headRefOid, check: run.id } } }, about);
+  }
+}
+
+/** Commit the merge of main into a pull request and queue it again, or say why that could not be done. */
+async function land(app: App, { repository, pr, check, merge }: Merged, env: Env): Promise<boolean> {
+  if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
+  const target = { owner: env.OWNER, repo: repository };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo, { contents: "write", checks: "write" });
+  const say = (body: string) => github.rest.issues.createComment({ ...target, issue_number: pr, body });
+  const conclude = (conclusion: "success" | "neutral", title: string, summary: string) =>
+    settled(github.rest.checks.update({ ...target, check_run_id: check, conclusion, output: { title, summary } }));
+  if ("started" in merge) {
+    await github.rest.checks.update({ ...target, check_run_id: check, status: "in_progress" });
+    return true;
+  }
+  if ("skipped" in merge) {
+    await conclude("neutral", "Nothing to merge here", merge.skipped);
+    return true;
+  }
+  if ("failure" in merge) {
+    await say(`\`main\` could not be merged into this: ${merge.failure}. Queueing it again, or turning auto-merge off and on, has it tried again.`);
+    await conclude("neutral", "`main` could not be merged into this", merge.failure);
+    return true;
+  }
+  const { head, main, tree, repair } = merge.merged;
+  const query = `query ($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) { defaultBranchRef { name } pullRequest(number: $pr) { state ${WAITING} } }
+  }`;
+  interface Found {
+    repository: { defaultBranchRef: { name: string }; pullRequest: Waiting & { state: string } };
+  }
+  const { pullRequest: pull, defaultBranchRef: base } = (await github.graphql<Found>(query, { ...target, pr })).repository;
+  // Somebody may have pushed meanwhile, or no longer want it merged.
+  if (pull.state !== "OPEN" || pull.headRefOid !== head || !(pull.autoMergeRequest || blocked(pull))) {
+    await conclude("neutral", "The merge came too late", "the pull request has moved on");
+    return false;
+  }
+  if (pull.headRefName === base.name) throw new Error("not a branch of a pull request");
+  const changed = await github.paginate(github.rest.pulls.listFiles, { ...target, pull_number: pr, per_page: 100 });
+  const own = new Set(changed.flatMap((file) => [file.filename, file.previous_filename]));
+  const allowed = (path: string) => !path.startsWith(".github/") && (own.has(path) || inLibrary(repository, path));
+  if (!tree.length || !tree.every(({ path }) => allowed(path))) throw new Error("not only files of the pull request and the library");
+
+  const more = repair ? `\n\n${repair.summary}\n\nCo-Authored-By: ${repair.author}` : "";
+  const message = `Merge branch '${base.name}' into ${pull.headRefName}${more}`;
+  let made: string;
+  try {
+    made = await commitMerge(github, target, pull.headRefName, message, merge.merged);
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status !== 403 && status !== 422) throw error;
+    console.error(error);
+    await say("`main` was merged into this, but GitHub refused the commit. Queueing it again, or turning auto-merge off and on, has it tried again.");
+    await conclude("neutral", "GitHub refused the commit", String(error));
+    return true;
+  }
+
+  // The commit is there: from here on a failure must not make the server send it again.
+  const queued = pull.autoMergeRequest !== null || (await queueMerge(github, pull.id));
+  const how = repair ? `, with changes by an AI agent:\n\n${repair.summary}\n\n` : ". ";
+  const then = queued ? "It is merged once the checks are green." : "It could not be queued again: that is left to a human.";
+  await settled(say(`\`${base.name}\` was merged into this in ${made}${how}${then}`));
+  await conclude("success", "Merged with `main`", `in ${made}`);
+  return true;
+}
+
+/** Put a merge on a branch, and return its commit. */
+async function commitMerge(
+  github: Octokit,
+  target: { owner: string; repo: string },
+  branch: string,
+  message: string,
+  { head, main, tree }: { head: string; main: string; tree: ({ path: string; mode: string } & object)[] },
+): Promise<string> {
+  const { data: onMain } = await github.rest.git.getCommit({ ...target, commit_sha: main });
+  const entries = tree.map((entry) => ({ ...entry, type: "blob" })) as RestEndpointMethodTypes["git"]["createTree"]["parameters"]["tree"];
+  const { data: made } = await github.rest.git.createTree({ ...target, base_tree: onMain.tree.sha, tree: entries });
+  const { data: commit } = await github.rest.git.createCommit({ ...target, message, tree: made.sha, parents: [head, main] });
+  // Never by force: if somebody has pushed in this moment, GitHub refuses.
+  await github.rest.git.updateRef({ ...target, ref: `heads/${branch}`, sha: commit.sha, force: false });
+  return commit.sha;
+}
+
+/** Have GitHub merge a pull request once its checks are green. It may need a moment to take in what was pushed. */
+async function queueMerge(github: Octokit, id: string): Promise<boolean> {
+  const mutation = `mutation ($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { clientMutationId } }`;
+  for (const wait of [2, 5, 10]) {
+    await new Promise((done) => setTimeout(done, wait * 1000));
+    try {
+      await github.graphql(mutation, { id });
+      return true;
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  return false;
+}
+
+/** Whether a path is that of a Lean file of the library of a project. */
+function inLibrary(repository: string, path: string): boolean {
+  return (path === `${repository}.lean` || path.startsWith(`${repository}/`)) && path.endsWith(".lean") && !path.split("/").includes("..");
 }
 
 /** Open the pull request for an issue about the directions, or say there why there is none. */
@@ -367,7 +572,15 @@ async function resolve(github: Octokit, target: { owner: string; repo: string },
   await github.graphql(mutation, { id: thread.id });
 }
 
-function createApp(env: Env): App {
+/** Put a request in the queue. As text, since a queue read over HTTP delivers JSON encoded in base64. */
+async function enqueue(env: Env, wanted: Omit<Wanted, "id"> | { issue: number }, about: Omit<Asked, "id">): Promise<void> {
+  const id = crypto.randomUUID();
+  await env.REQUESTS.send(JSON.stringify({ id, ...wanted }), { contentType: "text" });
+  // The request is in the queue: that it is not shown must not make GitHub deliver the webhook again.
+  await settled(dashboard(env).ask({ id, ...about }));
+}
+
+function createApp(env: Env, context: ExecutionContext): App {
   const app = new App({
     appId: env.APP_ID,
     privateKey: env.APP_PRIVATE_KEY,
@@ -375,13 +588,7 @@ function createApp(env: Env): App {
     Octokit,
   });
 
-  // As text, since a queue read over HTTP delivers JSON encoded in base64.
-  const ask = async (wanted: Omit<Wanted, "id"> | { issue: number }, about: Omit<Asked, "id">) => {
-    const id = crypto.randomUUID();
-    await env.REQUESTS.send(JSON.stringify({ id, ...wanted }), { contentType: "text" });
-    // The request is in the queue: that it is not shown must not make GitHub deliver the webhook again.
-    await settled(dashboard(env).ask({ id, ...about }));
-  };
+  const ask = (wanted: Omit<Wanted, "id"> | { issue: number }, about: Omit<Asked, "id">) => enqueue(env, wanted, about);
 
   // Put a review in the queue, with a check on the pull request that shows how far it is.
   const askReview = async (
@@ -428,6 +635,22 @@ function createApp(env: Env): App {
     if (!labels.some((label) => label && REVIEWED.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
     await askReview(github, repository.name, pull, { language: null, message: "" });
+  });
+
+  // A pull request that the merge queue dropped, or that had a conflict already when auto-merge was enabled.
+  app.webhooks.on(["pull_request.dequeued", "pull_request.auto_merge_enabled"], async ({ payload }) => {
+    const { repository, pull_request: pull } = payload;
+    if (repository.owner.login !== env.OWNER || !env.REPOSITORIES.includes(repository.name)) return;
+    context.waitUntil(settled(unblock(app, repository.name, env, ({ number }) => number === pull.number, 3)));
+  });
+
+  // GitHub does not say when a pull request gets a conflict, but it gets one when another is merged. Those that the
+  // queue drops then are left to the event above, so that none is taken twice.
+  app.webhooks.on("pull_request.closed", async ({ payload }) => {
+    const { repository, pull_request: pull } = payload;
+    if (repository.owner.login !== env.OWNER || !env.REPOSITORIES.includes(repository.name)) return;
+    if (!pull.merged || pull.base.ref !== repository.default_branch) return;
+    context.waitUntil(settled(unblock(app, repository.name, env, ({ autoMergeRequest }) => autoMergeRequest !== null, 3)));
   });
 
   // An issue that asks for a change of the directions gets a pull request without being asked for one,

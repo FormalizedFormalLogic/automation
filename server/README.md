@@ -14,15 +14,17 @@ For an issue labelled `update-direction` it writes the change to the directions 
 
 For a pull request labelled `update-deps` whose checks failed, it repairs the project. It builds the dependencies first: if one of them does not build with the new pins, there is nothing to repair here yet. Then it asks the model for changes and does what CI does, over and over, until that passes. After that the model is asked to bring the project in line with what the dependencies have now, which is dropped if it does not pass too. While this goes on, for up to a few hours, reviews wait.
 
+For a pull request that is to be merged but conflicts with `main`, or failed in the merge queue, it merges `main` into it and does what CI does. If there were no conflicts, or only in the list of imports, and that passes, no model is asked. Otherwise the model resolves the conflicts and repairs the rest, over and over, until it passes. The limits are those of the repair of a dependency update, and reviews wait here too.
+
 Whenever it begins something else, and every minute, it reports to the worker what it is doing, for the [dashboard](https://automaton.formalizedformallogic.org/dashboard). The details of unexpected errors stay in the log. If the reports do not arrive, the work goes on without them.
 
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update; [`src/progress.ts`](src/progress.ts) keeps what is reported; [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/progress.ts`](src/progress.ts) keeps what is reported; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 
-The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, and the fourth the repair of a dependency update. They print the result, and post and commit nothing. It needs only `MEMORY_LIMIT` and `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
+The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, the fourth the repair of a dependency update, and the fifth the merge of `main` into a pull request. They print the result, and post and commit nothing. It needs only `MEMORY_LIMIT` and `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
 
 ```bash
 docker compose build
@@ -30,6 +32,7 @@ docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> ja
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> apply <comment> ['<what else to do>']
 docker compose run --rm server issue <n>
 docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> repair
+docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> merge
 ```
 
 ## Running it
@@ -54,6 +57,8 @@ A pull request can contain anything, and Lean runs code while it compiles. So Le
 | Lean on a pull request | none | none |
 
 For a dependency update, the pins on its branch are fetched and the dependencies built with network access, but nothing else of the branch: it is refused if it changes more than the pins, `forgive.yml` and the library, whose code is built like that of any pull request.
+
+When `main` is merged into a pull request, only `main` is built with network access. A pull request that changes the pins is refused.
 
 The model can only read the workspace, and uses Lean through a socket. The server decides what is "checked by Lean", never the model. A pull request that sets out to deceive this check can: the label helps the reader of a change, and proves nothing about it.
 

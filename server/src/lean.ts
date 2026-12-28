@@ -104,6 +104,9 @@ export async function remove(path: string): Promise<void> {
   await run(["rm", "-rf", path], { timeout: 600 });
 }
 
+/** The files that decide what is fetched and built besides the project itself. */
+export const PINS = ["lake-manifest.json", "lean-toolchain", "lakefile.toml", "lakefile.lean"];
+
 /** The clone of a project for one review. */
 export class Project {
   readonly library: string;
@@ -142,10 +145,23 @@ export class Project {
   /** Clone the project and build the commit the pull request starts from, which is returned. */
   async prepare(pr: number, head: string): Promise<string> {
     const base = await this.clone(pr, head);
-    await this.git("checkout", "--quiet", "--detach", base);
-    const place = this.place(["--bind", this.path, "/work"], true);
-    await this.run(place, 'just cache\nlake build "$1"', { timeout: this.limits.build, trusted: true, known: true });
+    await this.buildTrusted(base);
     return base;
+  }
+
+  /** Build a commit that is on main, with the network. */
+  async buildTrusted(commit: string): Promise<void> {
+    await this.git("checkout", "--quiet", "--detach", commit);
+    const place = this.place(["--bind", this.path, "/work"], true);
+    const build = () => this.run(place, 'just cache\nlake build "$1"', { timeout: this.limits.build, trusted: true, known: true });
+    try {
+      await build();
+    } catch (error) {
+      if (!(error instanceof LeanError)) throw error;
+      // It has passed its checks, so this is usually a download that failed. What was built until then is kept.
+      console.error(`main does not build, trying again: ${error.message.slice(-400)}`);
+      await build();
+    }
   }
 
   /**
@@ -153,8 +169,7 @@ export class Project {
    * smaller machines, so running out of memory or time is taken for a fault of this one.
    */
   async build(base: string, head: string): Promise<void> {
-    const pins = ["lake-manifest.json", "lean-toolchain", "lakefile.toml", "lakefile.lean"];
-    if (await this.git("diff", "--name-only", base, head, "--", ...pins)) {
+    if (await this.git("diff", "--name-only", base, head, "--", ...PINS)) {
       throw new LeanError("the pull request changes the dependencies");
     }
     await this.git("checkout", "--quiet", "--detach", head);

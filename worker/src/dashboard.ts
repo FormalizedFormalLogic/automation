@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 /** A request that was put in the queue. */
 export interface Asked {
   id: string;
-  kind: "review" | "apply" | "repair" | "directions";
+  kind: "review" | "apply" | "repair" | "merge" | "directions";
   repository: string;
   /** Of the pull request, or of the issue. */
   number: number;
