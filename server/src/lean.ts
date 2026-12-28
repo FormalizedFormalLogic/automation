@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Refused } from "./evidence.ts";
+import { during } from "./progress.ts";
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
 
 /** Lean, or git, rejected something. The message says why. */
@@ -271,7 +272,7 @@ export class Project {
       if (this.lost > this.limits.patience * 1000) {
         throw new Refused("the machine that builds it was short of memory or time for too long");
       }
-      await Bun.sleep(this.limits.pause * 1000);
+      await during("waiting for room on the machine", Bun.sleep(this.limits.pause * 1000));
     }
   }
 }

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ffl-automaton</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --surface: light-dark(#ffffff, #191919);
+    --ink: light-dark(#191919, #efefef);
+    --muted: light-dark(#666666, #9c9c9c);
+    --line: light-dark(#e7e7e7, #303030);
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    max-width: 60rem;
+    padding: 2rem 1.25rem 4rem;
+    background: var(--surface);
+    color: var(--ink);
+    font: 0.9375rem/1.5 system-ui, sans-serif;
+  }
+  header { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; align-items: baseline; justify-content: space-between; }
+  h1 { margin: 0; font-size: 1.25rem; }
+  h2 { margin: 2.5rem 0 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--line); font-size: 1rem; }
+  h2 span { color: var(--muted); font-weight: normal; }
+  p { margin: 0; }
+  a { color: inherit; text-decoration-color: var(--muted); text-underline-offset: 0.2em; }
+  a:hover { text-decoration-color: currentColor; }
+  .muted { color: var(--muted); }
+  .time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mark { display: inline-block; width: 1.1em; font-weight: bold; }
+  .good { color: var(--good); }
+  .critical { color: var(--critical); }
+  /* Too pale for a sign on a light surface. */
+  .warning { color: light-dark(#191919, var(--warning)); }
+  ul, ol { margin: 0; padding: 0; list-style: none; }
+  .job { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) auto; gap: 0 1rem; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+  .job > div { min-width: 0; overflow-wrap: anywhere; }
+  .job .time { text-align: right; }
+  .now { padding: 0.75rem 0; }
+  .now .title { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
+  .steps { margin-top: 1rem; }
+  .steps li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0 0.2rem 1rem; border-left: 2px solid var(--line); color: var(--muted); }
+  .steps li:last-child { border-color: var(--good); color: var(--ink); font-weight: 600; }
+  .empty { padding: 0.6rem 0; color: var(--muted); }
+  @media (max-width: 36rem) {
+    .job { grid-template-columns: minmax(0, 1fr) auto; }
+    .job > .what { grid-column: 1 / -1; grid-row: 2; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>ffl-automaton</h1>
+  <p id="server" role="status">Loading…</p>
+</header>
+<main>
+  <h2>Now</h2>
+  <div id="now"></div>
+  <h2>Waiting <span id="waiting-count"></span></h2>
+  <ul id="waiting"></ul>
+  <h2>Finished</h2>
+  <ul id="finished"></ul>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+<script>
+  const OWNER = "https://github.com/FormalizedFormalLogic/";
+  const KINDS = { review: "Review", apply: "Accepted point", repair: "Dependency repair", directions: "Directions" };
+  const RESULTS = { done: ["good", "✓", "Done"], skipped: ["muted", "–", "Skipped"], failed: ["critical", "✕", "Failed"] };
+  /** The server reports every minute. */
+  const SILENT = 3 * 60_000;
+
+  let state = null;
+  let failed = false;
+  /** What is on the page. */
+  let shown = "";
+  /** How far the clock of this browser is behind that of the worker. */
+  let behind = 0;
+  const now = () => Date.now() + behind;
+
+  // Everything goes in as text, since titles are written by anybody.
+  function el(tag, className, ...children) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.append(...children);
+    return element;
+  }
+
+  function duration(ms) {
+    const seconds = Math.max(0, Math.floor(ms / 1000));
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    if (hours >= 48) return `${Math.floor(hours / 24)} d`;
+    if (hours) return `${hours} h ${minutes % 60} min`;
+    return minutes ? `${minutes} min ${seconds % 60} s` : `${seconds} s`;
+  }
+
+  /** A time that is counted on, from `since` until now. */
+  function counting(since, before = "", after = "") {
+    const element = el("span", "time");
+    element.title = new Date(since).toLocaleString();
+    element.tick = () => (element.textContent = before + duration(now() - since) + after);
+    element.tick();
+    element.dataset.counting = "";
+    return element;
+  }
+
+  function link({ kind, repository, number }) {
+    const a = el("a", "", `${repository}#${number}`);
+    a.href = `${OWNER}${repository}/${kind === "directions" ? "issues" : "pull"}/${number}`;
+    return a;
+  }
+
+  function row(job, detail, time) {
+    const what = el("div", "what", link(job), " ", job.title ?? "");
+    if (detail) what.append(el("div", "muted", ...detail));
+    return el("li", "job", el("div", "", KINDS[job.kind] ?? job.kind), what, time);
+  }
+
+  function running(job, silent) {
+    const steps = job.steps.map(({ name, since }, i) => {
+      const next = job.steps[i + 1];
+      const time = next ? el("span", "time", duration(next.since - since)) : silent ? "" : counting(since);
+      return el("li", "", el("span", "", name), time);
+    });
+    const attempt = job.attempt > 1 ? `, attempt ${job.attempt}` : "";
+    const about = el("p", "muted", `${KINDS[job.kind] ?? job.kind} · `, link(job), `${attempt} · `, counting(job.started, "started ", " ago"));
+    return el("div", "now", el("p", "title", job.title ?? `${job.repository}#${job.number}`), about, el("ol", "steps", ...steps));
+  }
+
+  const waiting = (job) =>
+    row(job, job.started && ["interrupted, and will be tried again"], counting(job.asked ?? job.started));
+
+  function finished(job) {
+    const [className, sign, name] = RESULTS[job.result];
+    const mark = el("span", `mark ${className}`, sign);
+    mark.ariaHidden = "true";
+    const time = el("div", "time", counting(job.finished, "", " ago"), el("br"), `took ${duration(job.finished - job.started)}`);
+    return row(job, [mark, `${name}: ${job.text}`], time);
+  }
+
+  function server(silent) {
+    const say = (className, sign, ...text) => [el("span", `mark ${className}`, sign), ...text];
+    if (failed) return say("warning", "!", "This page could not be updated");
+    if (!state.server) return say("muted", "–", "The server has not reported yet");
+    if (silent) return say("critical", "✕", "No word from the server for ", counting(state.server.seen));
+    return say("good", "●", state.current ? "Working" : "Idle", " · ", counting(state.server.since, "up for "));
+  }
+
+  function show() {
+    const $ = (id) => document.getElementById(id);
+    const silent = !state?.server || now() - state.server.seen > SILENT;
+    // Unless something has changed, the page is left alone, so that text in it can be selected.
+    const next = JSON.stringify([state, failed, silent]);
+    if (next === shown) return;
+    shown = next;
+    const line = failed || state ? server(silent) : ["Loading…"];
+    $("server").replaceChildren(...line);
+    if (!state) return;
+    const list = (jobs, item, none) => (jobs.length ? jobs.map(item) : [el("li", "empty", none)]);
+    $("now").replaceChildren(state.current ? running(state.current, silent) : el("p", "empty", "Nothing is being done."));
+    $("waiting-count").textContent = state.waiting.length || "";
+    $("waiting").replaceChildren(...list(state.waiting, waiting, "Nothing is waiting."));
+    $("finished").replaceChildren(...list(state.finished, finished, "Nothing has finished yet."));
+  }
+
+  async function update() {
+    if (document.hidden) return;
+    try {
+      const response = await fetch("/dashboard/state.json", { signal: AbortSignal.timeout(8_000) });
+      if (!response.ok) throw new Error(String(response.status));
+      const next = await response.json();
+      behind = next.now - Date.now();
+      const { now: _, ...rest } = next;
+      state = rest;
+      failed = false;
+    } catch (error) {
+      console.error(error);
+      failed = true;
+    }
+    show();
+  }
+
+  setInterval(() => document.querySelectorAll("[data-counting]").forEach((element) => element.tick()), 1_000);
+  setInterval(update, 10_000);
+  document.addEventListener("visibilitychange", update);
+  update();
+</script>
+</body>
+</html>
