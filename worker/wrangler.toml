@@ -13,6 +13,15 @@ custom_domain = true
 queue = "ffl-reviewbot"
 binding = "REQUESTS"
 
+# What the dashboard shows.
+[[durable_objects.bindings]]
+name = "DASHBOARD"
+class_name = "Dashboard"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Dashboard"]
+
 [observability]
 enabled = true
 

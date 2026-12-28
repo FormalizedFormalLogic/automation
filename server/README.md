@@ -14,9 +14,11 @@ For an issue labelled `update-direction` it writes the change to the directions 
 
 For a pull request labelled `update-deps` whose checks failed, it repairs the project. It builds the dependencies first: if one of them does not build with the new pins, there is nothing to repair here yet. Then it asks the model for changes and does what CI does, over and over, until that passes. After that the model is asked to bring the project in line with what the dependencies have now, which is dropped if it does not pass too. While this goes on, for up to a few hours, reviews wait.
 
+Whenever it begins something else, and every minute, it reports to the worker what it is doing, for the [dashboard](https://automaton.formalizedformallogic.org/dashboard). The details of unexpected errors stay in the log. If the reports do not arrive, the work goes on without them.
+
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update; [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update; [`src/progress.ts`](src/progress.ts) keeps what is reported; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 

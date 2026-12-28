@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { copy, issue, Refused } from "./evidence.ts";
 import { LeanError, remove } from "./lean.ts";
 import { ask } from "./models.ts";
+import { log, step } from "./progress.ts";
 import { directionsPrompt, Proposal } from "./prompts.ts";
-import { apply, log, reader, withModel } from "./review.ts";
+import { apply, reader, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
 
@@ -27,6 +28,7 @@ export async function propose(state: string, number: number): Promise<Draft> {
   const workspace = join(job, "workspace");
   try {
     log(`${repository}#${number}: preparing`);
+    step("preparing the projects");
     const { open, evidence } = await issue(`${settings.owner}/${repository}`, number);
     if (!open) throw new Refused("the issue is closed");
     await Bun.write(join(workspace, "issue.json"), JSON.stringify(evidence, null, 1));
@@ -39,6 +41,7 @@ export async function propose(state: string, number: number): Promise<Draft> {
     return await withModel(async (model) => {
       let failed: { proposal: Proposal; error: string } | null = null;
       for (let i = 0; i <= repairs; i++) {
+        step("writing the change");
         const proposal: Proposal = await ask(model, directionsPrompt(failed), Proposal, view);
         const { edits, title, description, reason } = proposal;
         if (!edits.length) throw new Refused(tame(reason.trim().replace(/\.$/, "")));

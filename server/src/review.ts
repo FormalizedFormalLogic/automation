@@ -6,6 +6,7 @@ import type { z } from "zod";
 import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
+import { log, step } from "./progress.ts";
 import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
 import settings from "./settings.ts";
 import {
@@ -21,8 +22,6 @@ import {
 } from "./text.ts";
 
 export { Refused };
-
-export const log = (text: string) => console.error(`${new Date().toISOString().slice(11, 19)} ${text}`);
 
 /** The points that survived the second look, the most important first. */
 export function select(findings: Finding[], verdicts: Verdict[]): Finding[] {
@@ -93,14 +92,18 @@ export async function settle(finding: Finding, tools: Tools, repairs = settings.
 
 export async function findPoints(tools: Tools): Promise<Point[]> {
   const deadline = Date.now() + settings.limits.job * 1000;
+  step("looking for points");
   const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message, tools.lean), Findings);
   log(`${findings.length} candidates`);
   if (!findings.length) return [];
+  step(`trying to refute ${findings.length} candidates`);
   const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message, tools.lean), Verdicts);
   for (const verdict of verdicts) log(`verdict ${JSON.stringify(verdict)}`);
   const points: Point[] = [];
-  for (const finding of select(findings, verdicts)) {
+  const selected = select(findings, verdicts);
+  for (const [index, finding] of selected.entries()) {
     if (points.length === settings.points.total || Date.now() > deadline) break;
+    step(`checking point ${index + 1} of ${selected.length}`);
     const point = await settle(tools.lean ? finding : { ...finding, edits: [], demonstration: null }, tools);
     const questions = points.filter(({ checked }) => !checked).length;
     if (point && (point.checked || questions < settings.points.unchecked)) points.push(point);
@@ -144,9 +147,11 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
   try {
     const { head, evidence } = await pullRequest(repo, pr);
     log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing`);
+    step("preparing the project");
     const base = await project.prepare(pr, head);
     const diff = await collect(project, { base, head, evidence }, workspace);
     log("building");
+    step("building the pull request");
     const problem = await tryBuild(project, base, head);
 
     const read = reader(join(workspace, "head"));

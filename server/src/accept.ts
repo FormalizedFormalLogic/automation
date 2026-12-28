@@ -3,8 +3,9 @@
 import { join } from "node:path";
 import { reviewComment, Refused } from "./evidence.ts";
 import { LeanError } from "./lean.ts";
+import { log, step } from "./progress.ts";
 import { acceptPrompt, Change } from "./prompts.ts";
-import { log, opened, withModel } from "./review.ts";
+import { opened, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { type Edit, type Outcome, recordOf, tame } from "./text.ts";
 
@@ -29,6 +30,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
   return opened(state, repo, pr, async ({ head, problem, ask, check }) => {
     if (problem) throw new Refused(problem);
     const attempt = async (edits: Edit[]): Promise<Commit> => {
+      step("building with the change");
       const sources = await check({ edits, demonstration: null }, settings.accept.changed_lines);
       const files = [...sources].map(([path, text]) => ({ path, contents: Buffer.from(text).toString("base64") }));
       return { head, files };
@@ -46,6 +48,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
     return withModel(async (model) => {
       let failed: { edits: Edit[]; error: string } | null = null;
       for (let i = 0; i <= settings.accept.repairs; i++) {
+        step("writing the change");
         const change: Change = await ask(model, await acceptPrompt(comment, failed), Change);
         if (!change.edits.length) throw new Refused(tame(change.reason.trim().replace(/\.$/, "")));
         try {
