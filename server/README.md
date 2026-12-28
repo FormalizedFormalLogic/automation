@@ -43,10 +43,9 @@ docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> merge
    - `MEMORY_LIMIT`, the most memory the container may take, such as `44g` on a machine with 60 GB; without it `docker compose` refuses to do anything;
    - `CLOUDFLARE_ACCOUNT_ID`, `QUEUE_ID`, and `QUEUE_TOKEN`, an API token with the permission to edit queues;
    - `RESULTS_SECRET`, the same as in the [worker](../worker/README.md);
-   - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
+   - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`;
+   - `GH_TOKEN`, a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to public repositories only and no further permissions. It is used to read them: without a token GitHub takes 60 requests an hour, which a few reviews use up.
 2. `docker compose up -d --build`. It starts again with the machine, and `docker compose logs -f` shows what it does.
-
-To read GitHub, the server asks the worker for a token of the App, which can only read and lasts an hour: without one GitHub takes 60 requests an hour, which a few reviews use up. Where there is no `RESULTS_SECRET`, as may be when trying it, `GH_TOKEN` is used if set. The worker has to be deployed before a server that asks it.
 
 The volume `state` holds the toolchains, the cache of Lake, a record of each review, and the log. It can be deleted while the server is stopped.
 

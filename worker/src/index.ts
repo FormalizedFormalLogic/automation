@@ -1,7 +1,6 @@
 // The side of the review that GitHub sees. It takes the webhooks of the App, decides who may ask for
 // what, and puts requests in a queue. A machine elsewhere works through them and hands the results
-// back, and they are posted from here, so that the machine never holds a key to GitHub, only a token
-// that reads.
+// back, and they are posted from here, so that the machine never holds a key to GitHub.
 
 import { App } from "@octokit/app";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
@@ -109,9 +108,6 @@ const PAGE = {
   "X-Content-Type-Options": "nosniff",
 };
 
-/** How old a request for a token may be, so that one that was seen cannot be sent again later. */
-const FRESH = 5 * 60_000;
-
 /** There is one dashboard for all projects. */
 const dashboard = (env: Env) => env.DASHBOARD.get(env.DASHBOARD.idFromName("dashboard"));
 
@@ -127,9 +123,8 @@ export default {
       return Response.redirect("https://github.com/FormalizedFormalLogic/automation", 302);
     }
     const status = pathname === "/status";
-    const token = pathname === "/token";
     // What comes from the server, and not from GitHub.
-    const results = status || token || pathname === "/results";
+    const results = status || pathname === "/results";
     const payload = await request.text();
     const secret = results ? env.RESULTS_SECRET : env.WEBHOOK_SECRET;
     const signature = request.headers.get(results ? "X-Signature-256" : "X-Hub-Signature-256") ?? "";
@@ -142,12 +137,6 @@ export default {
     }
     const app = createApp(env, context);
     try {
-      if (token) {
-        // What is signed says that it asks for a token, so that nothing else that was signed serves.
-        const { token: asked } = JSON.parse(payload) as { token?: number };
-        if (!(Math.abs(Date.now() - (asked ?? NaN)) < FRESH)) return new Response("stale\n", { status: 401 });
-        return Response.json(await reading(app, env));
-      }
       if (results) {
         const result = JSON.parse(payload) as Result | Answer | Fixed | Merged;
         const done =
@@ -191,14 +180,6 @@ async function client(app: App, installationId: number, repository: string, more
   };
   const { token } = (await app.octokit.auth(options)) as { token: string };
   return new Octokit({ auth: token });
-}
-
-// A token for the server, which can read the pull requests and issues of the projects, and nothing else.
-async function reading(app: App, env: Env): Promise<{ token: string; expiresAt: string }> {
-  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", { owner: env.OWNER, repo: env.DIRECTIONS });
-  const options = { type: "installation", installationId: installation.id, permissions: { pull_requests: "read", issues: "read" } };
-  const { token, expiresAt } = (await app.octokit.auth(options)) as { token: string; expiresAt: string };
-  return { token, expiresAt };
 }
 
 async function post(app: App, { repository, pr, comment, request, check, outcome }: Result, env: Env): Promise<boolean> {
