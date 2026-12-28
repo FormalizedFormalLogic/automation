@@ -148,13 +148,16 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
   const workspace = join(job, "workspace");
   const project = new Project(state, repo, job, settings.limits);
   try {
-    const { head, evidence } = await pullRequest(repo, pr);
+    const { head, target, evidence } = await pullRequest(repo, pr);
     logger.info("{repo}#{pr} at {head}: preparing", { repo, pr, head });
     step("preparing the project");
-    const base = await project.prepare(pr, head);
+    // Only what is on main is built with the network. What the pull request changes is another matter: it may be
+    // based on the branch of another one, and GitHub takes comments only on the lines that differ from that.
+    const trusted = await project.prepare(pr, head);
+    const base = await project.git("merge-base", `origin/${target}`, head);
     const diff = await collect(project, { base, head, evidence }, workspace);
     step("building the pull request");
-    const problem = await tryBuild(project, base, head);
+    const problem = await tryBuild(project, trusted, head);
 
     const read = reader(join(workspace, "head"));
     let steps = 0;
