@@ -186,7 +186,7 @@ Do the docstrings say what the statements say? Are the important results cited? 
 
 Reviews carry a verdict and findings anchored to lines, from AI agents and from humans. The exception is the automated review: it only raises points, as described in [review.md](./review.md). Its points are for [humans to answer](#answering-the-automated-review).
 
-The automated review starts by itself when a pull request labelled `statement-formalized`, `proof-formalized` or `refactor` is [marked ready](#draft-and-ready), and looks at the latest commit. For any other pull request, or for another look after changes, anyone with write access starts it by commenting `@ffl-automaton review` on a line of its own.
+The automated review starts by itself when a pull request labelled `statement-formalized`, `proof-formalized` or `refactor` is [marked ready](#draft-and-ready), and looks at the latest commit. Of a pull request based on the branch of another, it reviews only what that adds to it, and does so again when the base becomes another branch. For any other pull request, or for another look after changes, anyone with write access starts it by commenting `@ffl-automaton review` on a line of its own.
 
 ### Answering a review
 

@@ -151,7 +151,7 @@ export class Project {
     return (await git(["-C", this.path, ...args])).trim();
   }
 
-  /** Clone the project with a pull request, and return the commit that starts from. */
+  /** Clone the project with a pull request, and return the commit of main that starts from. */
   async clone(pr: number, head: string): Promise<string> {
     await mkdir(this.job, { recursive: true });
     await mkdir(this.elan, { recursive: true });
@@ -160,7 +160,7 @@ export class Project {
     return this.git("merge-base", "origin/HEAD", head);
   }
 
-  /** Clone the project and build the commit the pull request starts from, which is returned. */
+  /** Clone the project and build the commit of main the pull request starts from, which is returned. */
   async prepare(pr: number, head: string): Promise<string> {
     const base = await this.clone(pr, head);
     await this.buildTrusted(base);

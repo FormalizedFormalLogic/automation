@@ -74,6 +74,8 @@ interface Answer {
 
 const STATE = "/state";
 const PAUSE = 10_000;
+/** What is said on GitHub of a result that could not be posted. */
+const LOST = { failure: "the result could not be handed over" };
 /** How often the worker is told that the server is still there. */
 const PULSE = 60_000;
 
@@ -183,7 +185,7 @@ function report(): void {
 
 /** What the dashboard says of a job that was handed over. */
 function ended(outcome: Exclude<Result["outcome"] | Answer["outcome"], { started: true }> | { repaired: Repaired } | { merged: Merged } | { skipped: string }, handed: "taken" | "outdated" | "lost"): Ended {
-  if (handed === "lost") return { result: "failed", text: "the result could not be handed over" };
+  if (handed === "lost") return { result: "failed", text: LOST.failure };
   if (handed === "outdated") return { result: "skipped", text: "the pull request has moved on" };
   if ("failure" in outcome) return { result: "failed", text: outcome.failure };
   if ("skipped" in outcome) return { result: "skipped", text: outcome.skipped };
@@ -224,7 +226,11 @@ async function fix(repository: string, pr: number, kind: "repair" | "merge", { h
   } catch (error) {
     outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
   }
-  return ended(outcome, await handOver({ ...about, [kind === "merge" ? "merge" : "bump"]: outcome } as Fixed));
+  const tellOf = (one: typeof outcome) => handOver({ ...about, [kind === "merge" ? "merge" : "bump"]: one } as Fixed);
+  const handed = await tellOf(outcome);
+  // Otherwise the check would go on for ever.
+  if (handed === "lost" && !("failure" in outcome)) await tellOf(LOST);
+  return ended(outcome, handed);
 }
 
 async function work({ repository, pr, wanted }: Request, attempts: number): Promise<Ended> {
@@ -246,6 +252,8 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
       outcome = failure(error);
     }
     const handed = await handOver({ repository, pr, ...about, outcome });
+    // Otherwise the check would go on for ever, and nobody would know.
+    if (handed === "lost" && !("failure" in outcome)) await handOver({ repository, pr, ...about, outcome: LOST });
     if (handed !== "outdated") return ended(outcome, handed);
     logger.info("the pull request has moved on");
   }
