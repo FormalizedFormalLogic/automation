@@ -8,6 +8,9 @@
     "build": "bun build --compile --minify-syntax --sourcemap=inline --outfile dist/ffl-reviewbot src/main.ts"
   },
   "dependencies": {
+    "@logtape/file": "2.4.3",
+    "@logtape/logtape": "2.4.3",
+    "@logtape/redaction": "2.4.3",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@octokit/rest": "22.0.1",
     "@octokit/webhooks-methods": "6.0.0",

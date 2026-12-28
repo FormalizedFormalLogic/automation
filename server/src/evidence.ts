@@ -2,12 +2,15 @@
 
 import { cp, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { Octokit } from "@octokit/rest";
 import { git, type Project } from "./lean.ts";
 import { ROOT } from "./prompts.ts";
 import { run } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { recordOf } from "./text.ts";
+
+const logger = getLogger("evidence");
 
 /** What was asked for cannot be done, for a reason worth telling whoever asked. */
 export class Refused extends Error {}
@@ -74,7 +77,7 @@ export async function rejections(): Promise<Rejection[]> {
   const found = await Promise.allSettled(settings.siblings.map(rejectionsIn));
   return found.flatMap((one, i) => {
     if (one.status === "fulfilled") return one.value;
-    console.error(`the rejections in ${settings.siblings[i]} could not be read: ${one.reason}`);
+    logger.warn("the rejections in {project} could not be read", { project: settings.siblings[i], error: one.reason });
     return [];
   });
 }

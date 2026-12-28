@@ -6,10 +6,21 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { z } from "zod";
 import { run, sandbox, TimeoutError } from "./sandbox.ts";
 
-export class ModelError extends Error {}
+const logger = getLogger("model");
+
+export class ModelError extends Error {
+  /** All that the model or its program said, for the log. */
+  readonly output?: string;
+
+  constructor(message: string, output?: string) {
+    super(message);
+    this.output = output;
+  }
+}
 
 export interface Model {
   adapter: string;
@@ -43,7 +54,7 @@ async function start(command: string[], prompt: string, view: View, secrets: str
   const env: Record<string, string> = { HOME: "/tmp/home" };
   for (const name of secrets) if (process.env[name]) env[name] = process.env[name];
   const { code, stdout, stderr } = await run([...options, ...command], { env, stdin: prompt, timeout: view.timeout });
-  if (code) throw new ModelError(`${command[0]} exited with ${code}: ${(stderr || stdout).slice(-2000)}`);
+  if (code) throw new ModelError(`${command[0]} exited with ${code}: ${(stderr || stdout).slice(-2000)}`, stdout + stderr);
   return stdout;
 }
 
@@ -61,9 +72,15 @@ const claude: Adapter = async (prompt, schema, model, view) => {
   // For trying things out: a login may be mounted instead of giving a token.
   const login = join(homedir(), ".claude/.credentials.json");
   const mounts = existsSync(login) ? ["--ro-bind", login, "/tmp/home/.claude/.credentials.json"] : [];
-  const answer = JSON.parse(await start(command, prompt, view, secrets, mounts));
+  const output = await start(command, prompt, view, secrets, mounts);
+  let answer;
+  try {
+    answer = JSON.parse(output);
+  } catch (error) {
+    throw new ModelError(`claude did not answer in JSON: ${error}`, output);
+  }
   if (answer.is_error || !answer.structured_output) {
-    throw new ModelError(`claude gave no answer: ${String(answer.result).slice(0, 500)}`);
+    throw new ModelError(`claude gave no answer: ${String(answer.result).slice(0, 500)}`, output);
   }
   return answer.structured_output;
 };
@@ -95,23 +112,30 @@ const codex: Adapter = async (prompt, schema, model, view) => {
 
 const ADAPTERS: Record<string, Adapter> = { claude, codex };
 
+/** The answer of a model. If there is none, that is logged here, and a `ModelError` thrown. */
 export async function ask<T>(model: Model, prompt: string, schema: z.ZodType<T>, view: View): Promise<T> {
-  const adapter = ADAPTERS[model.adapter];
-  if (!adapter) throw new ModelError(`there is no adapter ${model.adapter}`);
-  const { $schema: _, ...shape } = z.toJSONSchema(schema);
-  let answer: T;
+  const started = Date.now();
+  const about = () => ({ adapter: model.adapter, model: model.name, seconds: Math.round((Date.now() - started) / 1000) });
+  let given: unknown;
   try {
-    answer = schema.parse(await adapter(prompt, shape, model, view));
-  } catch (error) {
-    if (error instanceof ModelError) throw error;
-    if (error instanceof TimeoutError || error instanceof SyntaxError || error instanceof z.ZodError) {
-      throw new ModelError(error.message);
+    const adapter = ADAPTERS[model.adapter];
+    if (!adapter) throw new ModelError(`there is no adapter ${model.adapter}`);
+    const { $schema: _, ...shape } = z.toJSONSchema(schema);
+    given = await adapter(prompt, shape, model, view);
+    const answer = schema.parse(given);
+    const text = JSON.stringify(answer);
+    if (SECRETS.some((name) => process.env[name] && text.includes(process.env[name]))) {
+      throw new ModelError("the answer contains a credential");
     }
+    logger.info("{adapter} answered", about());
+    return answer;
+  } catch (thrown) {
+    let error = thrown;
+    if (error instanceof TimeoutError) error = new ModelError(error.message, error.output);
+    else if (error instanceof SyntaxError || error instanceof z.ZodError) {
+      error = new ModelError(error.message, given === undefined ? undefined : JSON.stringify(given));
+    }
+    if (error instanceof ModelError) logger.warn("{adapter} failed: {reason}", { ...about(), reason: error.message.trim(), output: error.output });
     throw error;
   }
-  const text = JSON.stringify(answer);
-  if (SECRETS.some((name) => process.env[name] && text.includes(process.env[name]))) {
-    throw new ModelError("the answer contains a credential");
-  }
-  return answer;
 }

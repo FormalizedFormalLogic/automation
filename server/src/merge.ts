@@ -2,9 +2,10 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, PINS, Project } from "./lean.ts";
-import { log, step } from "./progress.ts";
+import { step } from "./progress.ts";
 import { mergePrompt } from "./prompts.ts";
 import { Skipped } from "./repair.ts";
 import { inLibrary, withModel } from "./review.ts";
@@ -12,6 +13,8 @@ import { run } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
 import { Workbench } from "./workbench.ts";
+
+const logger = getLogger("merge");
 
 /** A file of the merge that differs from main, as GitHub takes it: with its text, as a blob it has, or deleted. */
 type Entry = { path: string; mode: string } & ({ content: string } | { sha: string | null });
@@ -78,7 +81,7 @@ export async function merge(state: string, repo: string, pr: number, wanted?: st
   try {
     const { head, open, evidence } = await pullRequest(repo, pr);
     if (!open || (wanted && head !== wanted)) throw new Skipped("the pull request has moved on");
-    log(`${repo}#${pr} at ${head.slice(0, 7)}: preparing the merge`);
+    logger.info("{repo}#{pr} at {head}: preparing the merge", { repo, pr, head });
     step("preparing the project");
     const start = await project.clone(pr, head);
     const main = await project.git("rev-parse", "origin/HEAD");
@@ -90,7 +93,7 @@ export async function merge(state: string, repo: string, pr: number, wanted?: st
 
     // All that git has to do comes first: the code of the pull request may change what it runs.
     const { commit, conflicts, messages } = await mergeCommits(project, head, main);
-    log(conflicts.length ? `conflicts in ${conflicts.join(", ")}` : "no conflicts left");
+    logger.info(conflicts.length ? "conflicts in {conflicts}" : "no conflicts left", { conflicts });
     const { entries, onMain } = await difference(project, { head, main, commit });
     if (!entries.size) throw new Refused("`main` already has all that it changes");
     await collect(project, { base: main, head: commit, evidence }, workspace);
