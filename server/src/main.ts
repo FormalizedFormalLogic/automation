@@ -3,7 +3,7 @@
 //   ffl-reviewbot                     take requests from the queue, one at a time, for ever
 //   ffl-reviewbot OWNER/NAME N [ja [MESSAGE]]
 //                                     review one pull request and print it, posting nothing
-//   ffl-reviewbot OWNER/NAME N apply COMMENT
+//   ffl-reviewbot OWNER/NAME N apply COMMENT [MESSAGE]
 //                                     print the commit for a comment of a review, committing nothing
 //   ffl-reviewbot OWNER/NAME N repair
 //                                     print the repair of a dependency bump that does not build, committing nothing
@@ -37,7 +37,7 @@ const Request = z.object({
   id: z.string().optional(),
   repository: z.string(),
   pr: z.int().positive(),
-  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int() }), z.object({ repair: Task }), z.object({ merge: Task })]),
+  wanted: z.union([z.object({ review: z.object({ language: Language, comment: z.int().optional(), message: z.string(), check: z.int().optional() }) }), z.object({ apply: z.int(), message: z.string().default("") }), z.object({ repair: Task }), z.object({ merge: Task })]),
 });
 type Request = z.infer<typeof Request>;
 
@@ -235,7 +235,7 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
       if (round > 2) throw new Refused("the pull request keeps changing");
       outcome =
         "apply" in wanted
-          ? { commit: await accept(STATE, repo, pr, wanted.apply) }
+          ? { commit: await accept(STATE, repo, pr, wanted.apply, wanted.message) }
           : { review: await review(STATE, repo, pr, wanted.review) };
     } catch (error) {
       outcome = failure(error);
@@ -280,7 +280,7 @@ async function serve(): Promise<never> {
 }
 
 if (import.meta.main) {
-  const [repo, pr, language, comment] = process.argv.slice(2);
+  const [repo, pr, language, comment, message] = process.argv.slice(2);
   try {
     await using _ = await lock();
     // What an interrupted run left behind.
@@ -292,7 +292,7 @@ if (import.meta.main) {
     if (repo) {
       const result =
         language === "apply"
-          ? await accept(STATE, repo, Number(pr), Number(comment))
+          ? await accept(STATE, repo, Number(pr), Number(comment), message)
           : language === "repair"
             ? await repair(STATE, repo, Number(pr))
             : language === "merge"

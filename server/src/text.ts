@@ -41,7 +41,7 @@ export const WORDS = {
     checked: "Checked by Lean: the project builds with this change.",
     demonstrated: "Checked by Lean:",
     patch: "The change",
-    accept: "If this is OK, reply `@ffl-automaton apply` to have it done, built and committed. If not, reply `@ffl-automaton reject` with the reason, and later reviews take it into account.",
+    accept: "If this is OK, reply `@ffl-automaton apply` to have it done, built and committed. To have more done with it, write that after the command: `@ffl-automaton apply Also add the corollary for …`. If not, reply `@ffl-automaton reject` with the reason, and later reviews take it into account.",
   },
   ja: {
     language: "Japanese",
@@ -53,7 +53,7 @@ export const WORDS = {
     checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
     demonstrated: "Lean で確認済み：",
     patch: "変更内容",
-    accept: "OK なら `@ffl-automaton apply` と返信してください．変更を当て，ビルドを確かめてからコミットします．不要なら `@ffl-automaton reject 理由` と返信してください．以後のレビューで考慮します．",
+    accept: "OK なら `@ffl-automaton apply` と返信してください．変更を当て，ビルドを確かめてからコミットします．併せてしてほしいことがあれば，`@ffl-automaton apply 更に…の系を追加` のように続けて書いてください．不要なら `@ffl-automaton reject 理由` と返信してください．以後のレビューで考慮します．",
   },
 } as const;
 

@@ -46,3 +46,26 @@ jobs:
       - uses: docker://rhysd/actionlint:1.7.12
         with:
           args: -color
+  deploy-worker:
+    name: Deploy the worker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, reviewbot, dockerfile, actionlint]
+    runs-on: ubuntu-latest
+    # Holds the token, and gives it to `main` only.
+    environment: cloudflare
+    concurrency:
+      group: deploy-worker
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

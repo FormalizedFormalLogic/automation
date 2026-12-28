@@ -7,6 +7,7 @@ Agents start from [`AGENTS.md`](AGENTS.md), which says what to read for which ta
 - [`directions/contributing.md`](directions/contributing.md): issues, pull requests, review
 - [`directions/style.md`](directions/style.md): how code is written
 - [`directions/refactor.md`](directions/refactor.md): how existing code is improved
+- [`directions/organize.md`](directions/organize.md): how the files of an external repository are organized before a project takes it in
 - [`directions/review.md`](directions/review.md): what the automated review reports
 
 Rules specific to one field extend `style.md`:
@@ -15,6 +16,14 @@ Rules specific to one field extend `style.md`:
 - [`directions/arithmetic/style.md`](directions/arithmetic/style.md): arithmetic
 - [`directions/settheory/style.md`](directions/settheory/style.md): set theory
 - [`directions/modal/style.md`](directions/modal/style.md): modal logic
+
+## Taking in an external repository
+
+A repository written elsewhere is organized before one of the projects takes it in. Give the agent that works on it, whether the author's or ours, this instruction, with the project in question:
+
+```
+Organize the directories and files of this repository so that FormalizedFormalLogic/AlphaCentauri can take it in, following the directions in https://github.com/FormalizedFormalLogic/automation. Start from its AGENTS.md.
+```
 
 ## Workflows
 
@@ -64,7 +73,7 @@ jobs:
 
 ## Review
 
-A pull request labelled `statement-formalized`, `proof-formalized` or `refactor` gets an automated review as soon as it is not a draft: when it is opened, or when it is marked ready for review. Any other review is started by commenting `@ffl-automaton review` on the pull request, for those with write access. It is in the language that [`REVIEWER-LANG.json`](REVIEWER-LANG.json) gives for the author of the pull request, `en` or `ja`, and in English for anyone not listed there. `@ffl-automaton review en` or `ja` asks for a certain one. The check "AI review" on the pull request shows whether it is waiting, running or done; it never fails because of what the review says. The rest of the comment, on other lines, is taken as a message to the reviewer: what to look at, or what you think should change. What it proposes is built with Lean first. Answering a point with `@ffl-automaton apply` has it done, built and committed to the pull request. Answering it with `@ffl-automaton reject`, and the reason after it, resolves the thread, and later reviews in all projects take the reason into account. The reply is the only record of it: edit it to change the reason, or delete it to have it forgotten.
+A pull request labelled `statement-formalized`, `proof-formalized` or `refactor` gets an automated review as soon as it is not a draft: when it is opened, or when it is marked ready for review. Any other review is started by commenting `@ffl-automaton review` on the pull request, for those with write access. It is in the language that [`REVIEWER-LANG.json`](REVIEWER-LANG.json) gives for the author of the pull request, `en` or `ja`, and in English for anyone not listed there. `@ffl-automaton review en` or `ja` asks for a certain one. The check "AI review" on the pull request shows whether it is waiting, running or done; it never fails because of what the review says. The rest of the comment, on other lines, is taken as a message to the reviewer: what to look at, or what you think should change. What it proposes is built with Lean first. Answering a point with `@ffl-automaton apply` has it done, built and committed to the pull request. What else you want done with it can follow the command, on the same line or on others, as in `@ffl-automaton apply Also add the corollary for 𝗣𝗔`; it is part of the same commit, and where it differs from the point, it wins. Answering it with `@ffl-automaton reject`, and the reason after it, resolves the thread, and later reviews in all projects take the reason into account. The reply is the only record of it: edit it to change the reason, or delete it to have it forgotten.
 
 - [`worker/`](worker/README.md), on Cloudflare, receives the comment and posts the review.
 - [`server/`](server/README.md), on a machine of ours, does the review. The two are connected by a queue.

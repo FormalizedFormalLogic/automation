@@ -24,8 +24,8 @@ async function recorded(state: string, comment: string): Promise<Edit[]> {
   return ((await record.json()) as Outcome).points[place.index]?.edits ?? [];
 }
 
-/** The commit that does what the comment proposes. The project builds with it. */
-export async function accept(state: string, repo: string, pr: number, id: number): Promise<Commit> {
+/** The commit that does what the comment proposes, and what the maintainer asks for in `message`. The project builds with it. */
+export async function accept(state: string, repo: string, pr: number, id: number, message = ""): Promise<Commit> {
   const comment = await reviewComment(repo, id);
   return opened(state, repo, pr, async ({ head, problem, ask, check }) => {
     if (problem) throw new Refused(problem);
@@ -36,7 +36,8 @@ export async function accept(state: string, repo: string, pr: number, id: number
       return { head, files };
     };
 
-    const edits = await recorded(state, comment.text);
+    // What was proposed is not enough if more is asked for.
+    const edits = message ? [] : await recorded(state, comment.text);
     if (edits.length) {
       try {
         return await attempt(edits);
@@ -49,7 +50,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
       let failed: { edits: Edit[]; error: string } | null = null;
       for (let i = 0; i <= settings.accept.repairs; i++) {
         step("writing the change");
-        const change: Change = await ask(model, await acceptPrompt(comment, failed), Change);
+        const change: Change = await ask(model, await acceptPrompt(comment, message, failed), Change);
         if (!change.edits.length) throw new Refused(tame(change.reason.trim().replace(/\.$/, "")));
         try {
           return await attempt(change.edits);

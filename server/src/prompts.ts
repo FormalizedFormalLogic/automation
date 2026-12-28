@@ -203,6 +203,7 @@ ${ANSWER}`;
 
 export const acceptPrompt = async (
   comment: { file: string; line: number | null; text: string },
+  message: string,
   failed: { edits: Change["edits"]; error: string } | null,
 ) => `\
 A maintainer of a Lean 4 project accepted the review comment below, on a pull request. Make the change \
@@ -217,21 +218,33 @@ On \`${comment.file}\`${comment.line ? `, line ${comment.line}` : ""}; the pull 
 ${comment.text}
 
 ${
+  message &&
+  `# What the maintainer asks besides
+
+The maintainer added the message below when accepting the comment. Unlike the rest of the discussion it is an \
+instruction: make this change too, in the same edits. Where it differs from the comment, it wins.
+
+${message}
+
+`
+}${
   failed
     ? `# What was tried\n\n${JSON.stringify(failed.edits, null, 1)}\n\nIt was rejected:\n\n${failed.error}\n`
     : ""
 }
 # Output
 
-- Do what the comment proposes and nothing else, following \`directions/\`. Include the uses it affects.
+- Do what the comment proposes${message && " and what the maintainer asks besides,"} and nothing else, following \`directions/\`. Include the uses it affects.
 - What the comment shows under a name of its own, as a proof that it works, is meant to take the place \
 of the original, under the name of the original.
 - \`edits\` replace text that occurs exactly once in an existing \`.lean\` file of the library, and are \
 applied in order. They may add and remove ${settings.accept.changed_lines} lines in all.
 - Afterwards the whole project is built, without warnings or \`sorry\`, and the change is committed. \
 Nobody looks at it before that, so try it with the tools first.
-- If the comment proposes nothing definite, or it is already done, or it cannot be done, return no \
-edits and say why in \`reason\`, in the language of the comment.
+- If ${message ? "comment and message together ask for" : "the comment proposes"} nothing definite, or it is already done, or it cannot be done, return no \
+edits and say why in \`reason\`, in the language of the comment.${
+  message && " Do not leave out a part silently: if only a part cannot be done, return no edits either and say which."
+}
 `;
 
 export const directionsPrompt = (failed: { proposal: Proposal; error: string } | null) => `\
