@@ -25,7 +25,8 @@ After `bun install`, logged in to the Cloudflare account that holds the domain:
    - `WEBHOOK_SECRET` and `RESULTS_SECRET`, two different random strings;
    - `APP_PRIVATE_KEY`, a private key of the App. The Workers runtime does not read the format GitHub hands out, so convert it on the way: `openssl pkcs8 -topk8 -nocrypt -in key.pem | bunx wrangler secret put APP_PRIVATE_KEY`.
 4. In the settings of the App, give it read and write access to checks, contents, issues and pull requests, activate the webhook with the URL `https://automaton.formalizedformallogic.org/`, the secret `WEBHOOK_SECRET` and the content type `application/json`, and subscribe to "Check suite", "Issues", "Issue comment", "Pull request" and "Pull request review comment".
+5. For the deployment from CI, create the environment `cloudflare` in the settings of this repository, allow only the branch `main` to deploy to it, and give it the secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The token is made from the template "Edit Cloudflare Workers", limited to this account and the zone of the domain, with the permission to read queues added, since Wrangler looks up the queue before it deploys.
 
 ## Changing it
 
-Merging deploys nothing. Run `bun run check`, then `bun run deploy`.
+Run `bun run check` before opening a pull request. Every push to `main` deploys the worker, once the other jobs of [`ci.yml`](../.github/workflows/ci.yml) have passed. Do not deploy by hand what is not on `main`: the next push undoes it. The server is not deployed along with it, so where a change concerns both, see [its README](../server/README.md#changing-it).
