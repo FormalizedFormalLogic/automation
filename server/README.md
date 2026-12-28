@@ -43,7 +43,8 @@ docker compose run --rm server FormalizedFormalLogic/AlphaCentauri <n> merge
    - `MEMORY_LIMIT`, the most memory the container may take, such as `44g` on a machine with 60 GB; without it `docker compose` refuses to do anything;
    - `CLOUDFLARE_ACCOUNT_ID`, `QUEUE_ID`, and `QUEUE_TOKEN`, an API token with the permission to edit queues;
    - `RESULTS_SECRET`, the same as in the [worker](../worker/README.md);
-   - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`.
+   - `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`;
+   - `GH_TOKEN`, a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to public repositories only and no further permissions. It is used to read them: without a token GitHub takes 60 requests an hour, which a few reviews use up.
 2. `docker compose up -d --build`. It starts again with the machine, and `docker compose logs -f` shows what it does.
 
 The volume `state` holds the toolchains, the cache of Lake, a record of each review, and the log. It can be deleted while the server is stopped.
@@ -66,7 +67,7 @@ A pull request can contain anything, and Lean runs code while it compiles. So Le
 
 | part | network | credentials |
 | --- | --- | --- |
-| server | yes | the queue, the handing over, the model |
+| server | yes | the queue, the handing over, the model, reading GitHub |
 | model | yes | its own |
 | Lean on a pull request | none | none |
 
