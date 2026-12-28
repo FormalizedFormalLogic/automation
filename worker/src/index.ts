@@ -19,8 +19,8 @@ interface Wanted {
   id: string;
   repository: string;
   pr: number;
-  /** A review, with the comment that asked for it if one did, the change that a comment of a review proposes, or the repair of a dependency bump. */
-  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number } | { repair: { head: string; check: number } };
+  /** A review, with the comment that asked for it if one did, the change that a comment of a review proposes, with what else is asked for, or the repair of a dependency bump. */
+  wanted: { review: { language: Language; comment?: number; message: string; check: number } } | { apply: number; message: string } | { repair: { head: string; check: number } };
 }
 
 /** What the server posts to `/results`, as JSON, signed the way GitHub signs its webhooks. */
@@ -480,9 +480,9 @@ function createApp(env: Env): App {
     if (!env.REPOSITORIES.includes(repository.name)) return;
     if (!comment.in_reply_to_id) return;
     if (!comment.user || comment.user.type === "Bot") return;
-    const name = command(comment.body)?.name;
-    const rejected = name === "reject";
-    if (!rejected && (name !== "apply" || pull.state !== "open")) return;
+    const answer = command(comment.body);
+    const rejected = answer?.name === "reject";
+    if (!answer || (!rejected && (answer.name !== "apply" || pull.state !== "open"))) return;
 
     const target = { owner: env.OWNER, repo: repository.name };
     // GitHub wants the right to write contents of whoever resolves a thread.
@@ -493,7 +493,7 @@ function createApp(env: Env): App {
     const possible = point.user?.login === "ffl-automaton[bot]" && (rejected || pull.head.repo?.id === repository.id);
     if (possible && !rejected) {
       const about = { kind: "apply", repository: target.repo, number: pull.number, title: pull.title } as const;
-      await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id } }, about);
+      await ask({ repository: target.repo, pr: pull.number, wanted: { apply: point.id, message: answer.message } }, about);
     }
     // The comment itself is the memory of a rejection. The server takes only those with this reaction.
     const content = possible ? "eyes" : "confused";
@@ -510,15 +510,15 @@ async function mayWrite(github: Octokit, target: { owner: string; repo: string }
 }
 
 // `@ffl-automaton review`, with `en` or `ja` for a language other than that of the author, and
-// `@ffl-automaton apply` or `@ffl-automaton reject` in answer to a point of it. The command stands alone on its
-// line, so that quoting or explaining it does nothing; only the reason of a rejection may follow it there, which
-// the server reads. The rest of the comment is a message to the reviewer.
+// `@ffl-automaton apply` or `@ffl-automaton reject` in answer to a point of it. The command starts its line, so
+// that quoting it does nothing. What else is wanted may follow `apply` there, and the reason `reject`, which the
+// server reads by itself; nothing follows `review`. The rest of the comment belongs to the message too.
 export function command(text: string): { name: string; language: Language | null; message: string } | null {
-  const line = /^[ \t]*@ffl-automaton[ \t]+(?:(review|apply)(?:[ \t]+(en|ja))?[ \t]*|(reject)\b.*)\r?$/m;
+  const line = /^[ \t]*@ffl-automaton[ \t]+(?:(review)(?:[ \t]+(en|ja))?[ \t]*|(apply|reject)\b(.*))\r?$/m;
   const match = text.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").match(line);
   const name = match?.[1] ?? match?.[3];
   if (!match || !name) return null;
   // A message in the queue has to stay below 128 KB.
-  const message = text.replace(match[0], "").trim().slice(0, 20_000);
+  const message = text.replace(match[0], () => match[4] ?? "").trim().slice(0, 20_000);
   return { name, language: (match[2] ?? null) as Language | null, message };
 }

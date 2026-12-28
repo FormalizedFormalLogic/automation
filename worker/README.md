@@ -5,7 +5,7 @@ The side of the automated review that GitHub sees: a Cloudflare Worker at `autom
 - It receives the webhooks of the App `ffl-automaton`. When somebody with write access comments `@ffl-automaton review`, it puts a request in the queue `ffl-reviewbot`.
 - It puts a request there by itself when a pull request that is not a draft gets the label `statement-formalized`, `proof-formalized` or `refactor`, and when a draft with one of them is marked ready for review.
 - It shows how far a review is in the check "AI review", on the commit that was the latest when the review was asked for.
-- When they answer a point of a review with `@ffl-automaton apply`, it puts a request for that change in the queue. It works on branches of the project only, not on forks.
+- When they answer a point of a review with `@ffl-automaton apply`, it puts a request for that change in the queue, with the rest of the answer as a message that says what else to do. It works on branches of the project only, not on forks.
 - When they answer a point with `@ffl-automaton reject`, it marks the answer with 👀 and resolves the thread, also on forks and after the pull request is closed. Nothing is put in the queue: the server finds the answers on GitHub, and takes only those with that mark.
 - It takes finished reviews at `/results` and posts them under the name of the App, always as a comment, never as an approval or a request for changes.
 - It takes finished changes there too, and commits them to the branch of the pull request, unless that has moved on meanwhile: then the server does it again. Only `.lean` files are accepted.
