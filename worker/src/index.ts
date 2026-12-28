@@ -625,14 +625,14 @@ function createApp(env: Env, context: ExecutionContext): App {
 
   // A formalization or a refactoring that is ready is reviewed without being asked for. Labels given while
   // a pull request is opened arrive as `labeled` too, so `opened` would only repeat them. Labelling takes
-  // rights of its own. One that was based on another pull request is reviewed again once it is based on main,
-  // which GitHub does by itself when the branch of the other is deleted.
+  // rights of its own. It is reviewed again when its base becomes another branch, since its diff is another one then.
+  // GitHub changes the base by itself when that branch is merged and deleted.
   app.webhooks.on(["pull_request.labeled", "pull_request.ready_for_review", "pull_request.edited"], async ({ payload }) => {
     const { repository, pull_request: pull, installation } = payload;
     if (!installation || repository.owner.login !== env.OWNER) return;
     if (!env.REPOSITORIES.includes(repository.name)) return;
     if (pull.state !== "open" || pull.draft) return;
-    if (payload.action === "edited" && !(payload.changes.base && pull.base.ref === repository.default_branch)) return;
+    if (payload.action === "edited" && !payload.changes.base) return;
     const labels = payload.action === "labeled" ? [payload.label] : pull.labels;
     if (!labels.some((label) => label && REVIEWED.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
