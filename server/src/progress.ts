@@ -3,7 +3,9 @@
 // The dashboard is public. Steps and outcomes say nothing that GitHub does not show as well; errors
 // may show this machine, and go to the log only.
 
-export const log = (text: string) => console.error(`${new Date().toISOString().slice(11, 19)} ${text}`);
+import { getLogger, withContext } from "@logtape/logtape";
+
+const logger = getLogger("job");
 
 /** One request from the queue. Times are in milliseconds since 1970. */
 export interface Job {
@@ -44,8 +46,9 @@ export function onChange(report: () => void) {
   changed = report;
 }
 
-/** Say what is done from now on. Outside `track` this does nothing. */
+/** Say what is done from now on. Outside `track` it is only logged. */
 export function step(name: string) {
+  logger.info("{step}", { step: name });
   if (!status.current) return;
   status.current.steps.push({ name, since: Date.now() });
   changed();
@@ -60,16 +63,22 @@ export async function during<T>(name: string, wait: Promise<T>): Promise<T> {
   return result;
 }
 
-/** Do a job. If it throws, it has not ended: its request comes again. */
+/** Do a job. If it throws, it has not ended: its request comes again. What is logged meanwhile says which job it is about. */
 export async function track(job: Omit<Job, "started">, work: () => Promise<Ended>): Promise<void> {
   const started = { ...job, started: Date.now() };
-  status.current = { ...started, steps: [] };
-  changed();
-  try {
-    const ended = await work();
-    status.recent = [...status.recent, { ...started, ...ended, finished: Date.now() }].slice(-RECENT);
-  } finally {
-    status.current = null;
+  const { id, ...about } = job;
+  await withContext({ job: id, ...about }, async () => {
+    logger.info("{kind} {repository}#{number}: started", about);
+    status.current = { ...started, steps: [] };
     changed();
-  }
+    try {
+      const ended = await work();
+      const seconds = Math.round((Date.now() - started.started) / 1000);
+      logger[ended.result === "failed" ? "warn" : "info"]("{kind} {repository}#{number}: {result}: {text}", { ...about, ...ended, seconds });
+      status.recent = [...status.recent, { ...started, ...ended, finished: Date.now() }].slice(-RECENT);
+    } finally {
+      status.current = null;
+      changed();
+    }
+  });
 }

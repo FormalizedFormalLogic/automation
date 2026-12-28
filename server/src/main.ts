@@ -14,18 +14,22 @@
 // It needs no access to GitHub beyond what is public: the worker posts what it hands over.
 
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { sign } from "@octokit/webhooks-methods";
 import { z } from "zod";
 import { accept, type Commit } from "./accept.ts";
 import { type Draft, propose } from "./directions.ts";
 import { remove } from "./lean.ts";
+import { startLog } from "./log.ts";
 import { type Merged, merge } from "./merge.ts";
-import { currentStatus, type Ended, type Job, log, onChange, track } from "./progress.ts";
+import { currentStatus, type Ended, type Job, onChange, track } from "./progress.ts";
 import { type Repaired, repair, Skipped } from "./repair.ts";
 import { Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
+
+const logger = getLogger("server");
 
 /** Something to be done on the commit `head`, and the check that shows how far it is. */
 const Task = z.object({ head: z.string(), check: z.int() });
@@ -142,7 +146,7 @@ async function handOver(result: Result | Answer | Fixed): Promise<"taken" | "out
       return "taken";
     } catch (error) {
       if (error instanceof HttpError && error.status === 409) return "outdated";
-      log(`handing over failed: ${error}`);
+      logger.warn("handing over failed", { error });
       await Bun.sleep(wait * 1000);
     }
   }
@@ -165,7 +169,7 @@ function report(): void {
         await tell("/status", currentStatus());
         reached = true;
       } catch (error) {
-        if (reached) log(`the dashboard: ${error}`);
+        if (reached) logger.warn("the dashboard cannot be reached", { error });
         reached = false;
       }
     }
@@ -192,7 +196,7 @@ function ended(outcome: Exclude<Result["outcome"] | Answer["outcome"], { started
 /** What to tell whoever asked. */
 function failure(error: unknown): { failure: string } {
   // The details of anything unexpected may show this machine, so they stay in its log.
-  if (!(error instanceof Refused)) console.error(error);
+  if (!(error instanceof Refused)) logger.error("something unexpected went wrong", { error });
   return { failure: error instanceof Refused ? error.message : "something went wrong" };
 }
 
@@ -242,7 +246,7 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
     }
     const handed = await handOver({ repository, pr, ...about, outcome });
     if (handed !== "outdated") return ended(outcome, handed);
-    log("the pull request has moved on");
+    logger.info("the pull request has moved on");
   }
 }
 
@@ -260,7 +264,7 @@ async function serve(): Promise<never> {
   const pull = { batch_size: 1, visibility_timeout_ms: longest * 1000 };
   setting("RESULTS_SECRET");
   report();
-  log("waiting for requests");
+  logger.info("waiting for requests");
   while (true) {
     try {
       const messages = await queue("pull", pull);
@@ -273,7 +277,7 @@ async function serve(): Promise<never> {
       }
       if (!messages.length) await Bun.sleep(PAUSE);
     } catch (error) {
-      log(`the queue: ${error}`);
+      logger.error("the queue, or a request from it, failed", { error });
       await Bun.sleep(6 * PAUSE);
     }
   }
@@ -281,6 +285,7 @@ async function serve(): Promise<never> {
 
 if (import.meta.main) {
   const [repo, pr, language, comment, message] = process.argv.slice(2);
+  startLog(join(STATE, "logs/server.log"));
   try {
     await using _ = await lock();
     // What an interrupted run left behind.
@@ -303,7 +308,7 @@ if (import.meta.main) {
     }
     await serve();
   } catch (error) {
-    log(String(error));
+    logger.error("the server stops", { error });
     process.exit(1);
   }
 }

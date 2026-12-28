@@ -62,6 +62,10 @@ job = 5400
 pause = 300
 patience = 7200
 
+[log]
+# How large the file may become before a new one is begun. Only the one before it is kept besides.
+megabytes = 50
+
 [model.claude]
 adapter = "claude"
 name = "claude-opus-5-6"

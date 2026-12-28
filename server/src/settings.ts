@@ -13,5 +13,6 @@ export default settings as {
   accept: { changed_lines: number; repairs: number };
   repair: { changed_lines: number; rounds: number; alignments: number; build: number; model: number; job: number };
   limits: { build: number; check: number; model: number; job: number; pause: number; patience: number };
+  log: { megabytes: number };
   model: Record<string, Model>;
 };

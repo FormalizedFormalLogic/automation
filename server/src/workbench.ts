@@ -3,14 +3,17 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, normalize } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { Refused } from "./evidence.ts";
 import { LeanError, type Project } from "./lean.ts";
 import { ask, type Model } from "./models.ts";
-import { log, step } from "./progress.ts";
+import { step } from "./progress.ts";
 import { Repair } from "./prompts.ts";
 import { apply, reader } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
+
+const logger = getLogger("workbench");
 
 /** What the model is told about its last answer, if that could not be applied. */
 export type Failed = { proposal: Repair; error: string } | null;
@@ -48,14 +51,13 @@ export class Workbench {
     let output = this.problem() ?? "";
     try {
       if (output) return false;
-      log("building");
       step("building the project");
       await this.project.audit(this.changes, [...this.deleted]);
       return true;
     } catch (error) {
       if (!(error instanceof LeanError)) throw error;
       output = error.output || error.message;
-      log(`it does not build: ${output.match(/^error: .*/gm)?.length ?? 0} errors`);
+      logger.warn("it does not build: {errors} errors", { errors: output.match(/^error: .*/gm)?.length ?? 0 });
       return false;
     } finally {
       await Bun.write(join(this.workspace, "build.log"), `${output}\n`);
@@ -83,7 +85,7 @@ export class Workbench {
         failed = null;
       } catch (error) {
         if (!(error instanceof LeanError)) throw error;
-        log(`not applied: ${error.message}`);
+        logger.warn("not applied: {reason}", { reason: error.message, proposal });
         failed = { proposal, error: error.message };
         continue;
       }

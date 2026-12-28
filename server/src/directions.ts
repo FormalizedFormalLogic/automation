@@ -1,14 +1,17 @@
 // Make the change to the directions that an issue asks for, to be proposed as a pull request.
 
 import { join } from "node:path";
+import { getLogger } from "@logtape/logtape";
 import { copy, issue, Refused } from "./evidence.ts";
 import { LeanError, remove } from "./lean.ts";
 import { ask } from "./models.ts";
-import { log, step } from "./progress.ts";
+import { step } from "./progress.ts";
 import { directionsPrompt, Proposal } from "./prompts.ts";
 import { apply, reader, withModel } from "./review.ts";
 import settings from "./settings.ts";
 import { tame } from "./text.ts";
+
+const logger = getLogger("directions");
 
 /** A pull request to open on top of `head`, with the contents of its files in base64. */
 export interface Draft {
@@ -27,7 +30,7 @@ export async function propose(state: string, number: number): Promise<Draft> {
   const job = join(state, "jobs", `${repository}-${number}-${Date.now()}`);
   const workspace = join(job, "workspace");
   try {
-    log(`${repository}#${number}: preparing`);
+    logger.info("{repository}#{number}: preparing", { repository, number });
     step("preparing the projects");
     const { open, evidence } = await issue(`${settings.owner}/${repository}`, number);
     if (!open) throw new Refused("the issue is closed");
@@ -55,7 +58,7 @@ export async function propose(state: string, number: number): Promise<Draft> {
           return { head, title, body, author: model.author, files };
         } catch (error) {
           if (!(error instanceof LeanError)) throw error;
-          log(`rejected: ${error.message}`);
+          logger.warn("rejected: {reason}", { reason: error.message, proposal });
           failed = { proposal, error: error.message };
         }
       }
