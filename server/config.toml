@@ -29,8 +29,7 @@ changed_lines = 20
 repairs = 2
 
 [accept]
-# The same for a change that a maintainer accepted, which may be larger.
-changed_lines = 100
+# The same for a change that a maintainer accepted. It may be of any size: that was decided by accepting it.
 repairs = 2
 
 [rejections]
@@ -38,15 +37,16 @@ repairs = 2
 since = "2026-12-27"
 
 [directions]
-# The repository of the directions, and the same for a change to them that an issue asks for.
+# The repository of the directions. A change to them that an issue asks for may add and remove this many
+# lines in all, and be corrected this often.
 repository = "automation"
 changed_lines = 200
 repairs = 2
 
 [repair]
-# The same for one answer of the model on a dependency bump that does not build, or on a pull request
-# that main was merged into. It is asked this often until the project builds, and for a bump then this
-# often to use what the dependencies have now.
+# How many lines one answer of the model may add and remove, on a dependency bump that does not build, or
+# on a pull request that main was merged into. It is asked this often until the project builds, and for a
+# bump then this often to use what the dependencies have now.
 changed_lines = 1000
 rounds = 8
 alignments = 3

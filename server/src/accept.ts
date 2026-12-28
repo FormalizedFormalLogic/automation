@@ -34,7 +34,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
     if (problem) throw new Refused(problem);
     const attempt = async (edits: Edit[]): Promise<Commit> => {
       step("building with the change");
-      const sources = await check({ edits, demonstration: null }, settings.accept.changed_lines);
+      const sources = await check({ edits, demonstration: null });
       const files = [...sources].map(([path, text]) => ({ path, contents: Buffer.from(text).toString("base64") }));
       return { head, files };
     };
