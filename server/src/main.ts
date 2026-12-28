@@ -1,6 +1,6 @@
 // The server behind the reviews.
 //
-//   ffl-reviewbot                     take requests from the queue, one at a time, for ever
+//   ffl-reviewbot                     take requests from the queue, for ever
 //   ffl-reviewbot OWNER/NAME N [ja [MESSAGE]]
 //                                     review one pull request and print it, posting nothing
 //   ffl-reviewbot OWNER/NAME N apply COMMENT [MESSAGE]
@@ -28,6 +28,7 @@ import { Refused, review } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
+import { inTurn } from "./turns.ts";
 
 const logger = getLogger("server");
 
@@ -83,8 +84,8 @@ function setting(name: string): string {
 }
 
 /**
- * One review at a time: the machine has no room for more, and they share the toolchains. The lock is
- * held by the returned process, which ends with this one.
+ * One server at a time: what keeps its jobs from getting in each other's way does not reach beyond it.
+ * The lock is held by the returned process, which ends with this one.
  */
 async function lock() {
   const holder = Bun.spawn(["flock", "-n", join(STATE, "lock"), "sh", "-c", "echo held; exec cat"], {
@@ -93,7 +94,7 @@ async function lock() {
     stdout: "pipe",
   });
   const { done } = await holder.stdout.getReader().read();
-  if (done) throw new Error("another review is running");
+  if (done) throw new Error("another server is running");
   return holder;
 }
 
@@ -258,20 +259,28 @@ function describe(request: Request | z.infer<typeof Issue>, id: string, attempt:
   return { ...about, kind, repository: request.repository, number: request.pr };
 }
 
-async function serve(): Promise<never> {
-  // One request may take its whole time limit and some more; until then nobody else gets it.
-  const longest = Math.max(settings.limits.job, settings.repair.job) * 2 + settings.limits.patience;
-  const pull = { batch_size: 1, visibility_timeout_ms: longest * 1000 };
+async function serve(): Promise<void> {
   setting("RESULTS_SECRET");
   report();
   logger.info("waiting for requests");
+  await Promise.all(Array.from({ length: settings.parallel }, takeRequests));
+}
+
+/** Work through the queue, one request after the other. */
+async function takeRequests(): Promise<never> {
+  // One request may take its whole time limit and some more, and wait as long for each of the others;
+  // until then nobody else gets it. The queue allows 12 hours at most.
+  const longest = Math.max(settings.limits.job, settings.repair.job) * 2 + settings.limits.patience;
+  const pull = { batch_size: 1, visibility_timeout_ms: Math.min(longest * settings.parallel, 12 * 60 * 60) * 1000 };
   while (true) {
     try {
       const messages = await queue("pull", pull);
       for (const { id, body, attempts, lease_id } of messages) {
         const request = z.union([Issue, Request]).parse(JSON.parse(body));
-        await track(describe(request, id, attempts), () =>
-          "issue" in request ? answer(request.issue, attempts) : work(request, attempts),
+        const job = describe(request, id, attempts);
+        // On one pull request each works on what the one before has left. Until its turn it counts as waiting.
+        await inTurn(`${job.repository}#${job.number}`, () =>
+          track(job, () => ("issue" in request ? answer(request.issue, attempts) : work(request, attempts))),
         );
         await queue("ack", { acks: [{ lease_id }], retries: [] });
       }

@@ -12,6 +12,10 @@ models = ["claude"]
 # A larger diff is not reviewed.
 max_diff_bytes = 600000
 
+# How many requests are worked on at the same time. Only one of them builds at any moment, so more than
+# two help only if the models take longer than the builds; the Lean tools of each take up to 5 GB.
+parallel = 2
+
 # Searched for duplicates, besides the dependencies of the project.
 siblings = ["Foundation", "AlphaCentauri", "BetaHydri", "Concatenation", "TertiaStruthionum"]
 

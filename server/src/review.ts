@@ -7,7 +7,7 @@ import type { z } from "zod";
 import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
-import { step } from "./progress.ts";
+import { clock, step } from "./progress.ts";
 import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
 import settings from "./settings.ts";
 import {
@@ -94,7 +94,7 @@ export async function settle(finding: Finding, tools: Tools, repairs = settings.
 }
 
 export async function findPoints(tools: Tools): Promise<Point[]> {
-  const deadline = Date.now() + settings.limits.job * 1000;
+  const deadline = clock() + settings.limits.job * 1000;
   step("looking for points");
   const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message, tools.lean), Findings);
   logger.info("{count} candidates", { count: findings.length });
@@ -105,7 +105,7 @@ export async function findPoints(tools: Tools): Promise<Point[]> {
   const points: Point[] = [];
   const selected = select(findings, verdicts);
   for (const [index, finding] of selected.entries()) {
-    if (points.length === settings.points.total || Date.now() > deadline) break;
+    if (points.length === settings.points.total || clock() > deadline) break;
     step(`checking point ${index + 1} of ${selected.length}`);
     const point = await settle(tools.lean ? finding : { ...finding, edits: [], demonstration: null }, tools);
     const questions = points.filter(({ checked }) => !checked).length;

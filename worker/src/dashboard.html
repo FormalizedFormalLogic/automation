@@ -43,6 +43,7 @@
   .job > div { min-width: 0; overflow-wrap: anywhere; }
   .job .time { text-align: right; }
   .now { padding: 0.75rem 0; }
+  .now + .now { border-top: 1px solid var(--line); }
   .now .title { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
   .steps { margin-top: 1rem; }
   .steps li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0 0.2rem 1rem; border-left: 2px solid var(--line); color: var(--muted); }
@@ -149,7 +150,7 @@
     if (failed) return say("warning", "!", "This page could not be updated");
     if (!state.server) return say("muted", "–", "The server has not reported yet");
     if (silent) return say("critical", "✕", "No word from the server for ", counting(state.server.seen));
-    return say("good", "●", state.current ? "Working" : "Idle", " · ", counting(state.server.since, "up for "));
+    return say("good", "●", state.running.length ? "Working" : "Idle", " · ", counting(state.server.since, "up for "));
   }
 
   function show() {
@@ -163,7 +164,7 @@
     $("server").replaceChildren(...line);
     if (!state) return;
     const list = (jobs, item, none) => (jobs.length ? jobs.map(item) : [el("li", "empty", none)]);
-    $("now").replaceChildren(state.current ? running(state.current, silent) : el("p", "empty", "Nothing is being done."));
+    $("now").replaceChildren(...(state.running.length ? state.running.map((job) => running(job, silent)) : [el("p", "empty", "Nothing is being done.")]));
     $("waiting-count").textContent = state.waiting.length || "";
     $("waiting").replaceChildren(...list(state.waiting, waiting, "Nothing is waiting."));
     $("finished").replaceChildren(...list(state.finished, finished, "Nothing has finished yet."));

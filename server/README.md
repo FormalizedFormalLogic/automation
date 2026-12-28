@@ -1,8 +1,10 @@
 # Review server
 
-What does the automated review, in a container on a machine of ours. It takes requests from a queue, one at a time. For each it clones and builds the pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
+What does the automated review, in a container on a machine of ours. It takes requests from a queue, two at a time, or as many as `parallel` in [`config.toml`](config.toml) says. For each it clones and builds the pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
 
-If the machine runs out of memory or time while it builds, that says nothing about the pull request. The server then waits and builds again, and other requests wait with it. No review is posted until the build has succeeded or the code itself was rejected; after two hours lost this way it gives up, and says so in a comment instead. `pause` and `patience` in [`config.toml`](config.toml) set the times.
+Only one of the requests uses Lean to build or to check something at any moment: the others wait for their turn, while the models are asked at the same time. The time that a request waits for another does not count against its limits. Requests for the same pull request are done one after the other. The Lean tools that a model tries things out with do not wait, or its time would run out; each takes up to about 5 GB, which every build leaves free for the other requests. If memory runs out all the same, they are ended before the build.
+
+If the machine runs out of memory or time while it builds, that says nothing about the pull request. The server then waits and builds again, and other builds wait with it. No review is posted until the build has succeeded or the code itself was rejected; after two hours lost this way it gives up, and says so in a comment instead. `pause` and `patience` in [`config.toml`](config.toml) set the times.
 
 Before each build it looks at how much memory is free, on the machine and below the limit of the container, and has Lean compile only as many modules at once as fit. What starts on the machine later is not foreseen; for that there is the limit, and the building again.
 
@@ -12,19 +14,19 @@ Before each review it collects the points that maintainers rejected with `@ffl-a
 
 For an issue labelled `update-direction` it writes the change to the directions and hands it over to be opened as a pull request. Nothing is compiled for that.
 
-For a pull request labelled `update-deps` whose checks failed, it repairs the project. It builds the dependencies first: if one of them does not build with the new pins, there is nothing to repair here yet. Then it asks the model for changes and does what CI does, over and over, until that passes. After that the model is asked to bring the project in line with what the dependencies have now, which is dropped if it does not pass too. While this goes on, for up to a few hours, reviews wait.
+For a pull request labelled `update-deps` whose checks failed, it repairs the project. It builds the dependencies first: if one of them does not build with the new pins, there is nothing to repair here yet. Then it asks the model for changes and does what CI does, over and over, until that passes. After that the model is asked to bring the project in line with what the dependencies have now, which is dropped if it does not pass too. This may go on for a few hours; reviews get their turn between its builds.
 
-For a pull request that is to be merged but conflicts with `main`, or failed in the merge queue, it merges `main` into it and does what CI does. If there were no conflicts, or only in the list of imports, and that passes, no model is asked. Otherwise the model resolves the conflicts and repairs the rest, over and over, until it passes. The limits are those of the repair of a dependency update, and reviews wait here too.
+For a pull request that is to be merged but conflicts with `main`, or failed in the merge queue, it merges `main` into it and does what CI does. If there were no conflicts, or only in the list of imports, and that passes, no model is asked. Otherwise the model resolves the conflicts and repairs the rest, over and over, until it passes. The limits are those of the repair of a dependency update.
 
 Whenever it begins something else, and every minute, it reports to the worker what it is doing, for the [dashboard](https://automaton.formalizedformallogic.org/dashboard). The details of unexpected errors stay in the log. If the reports do not arrive, the work goes on without them.
 
 - [`directions/review.md`](../directions/review.md) says what to report.
 - [`config.toml`](config.toml) sets the model and the limits.
-- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/progress.ts`](src/progress.ts) keeps what is reported, and [`src/log.ts`](src/log.ts) sets up the log, which [LogTape](https://logtape.org) writes; [`src/main.ts`](src/main.ts) is the server around it.
+- [`src/review.ts`](src/review.ts) is the review itself, as a library, and [`src/accept.ts`](src/accept.ts) the change that is accepted; [`src/directions.ts`](src/directions.ts) makes the change to the directions; [`src/repair.ts`](src/repair.ts) repairs a dependency update, and [`src/merge.ts`](src/merge.ts) merges `main` into a pull request, both with [`src/workbench.ts`](src/workbench.ts); [`src/progress.ts`](src/progress.ts) keeps what is reported, and [`src/log.ts`](src/log.ts) sets up the log, which [LogTape](https://logtape.org) writes; [`src/turns.ts`](src/turns.ts) has the requests wait for each other; [`src/main.ts`](src/main.ts) is the server around it.
 
 ## Trying it
 
-The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, the fourth the repair of a dependency update, and the fifth the merge of `main` into a pull request. They print the result, and post and commit nothing. It needs only `MEMORY_LIMIT` and `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one review runs at a time.
+The first reviews a pull request, the second makes the change of a comment of a review, the third the change to the directions that an issue asks for, the fourth the repair of a dependency update, and the fifth the merge of `main` into a pull request. They print the result, and post and commit nothing. It needs only `MEMORY_LIMIT` and `CLAUDE_CODE_OAUTH_TOKEN` in `.env`, and the server must be stopped, since only one can run at a time.
 
 ```bash
 docker compose build

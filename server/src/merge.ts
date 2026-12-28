@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, PINS, Project } from "./lean.ts";
-import { step } from "./progress.ts";
+import { clock, step } from "./progress.ts";
 import { mergePrompt } from "./prompts.ts";
 import { Skipped } from "./repair.ts";
 import { inLibrary, withModel } from "./review.ts";
@@ -74,7 +74,7 @@ async function difference(project: Project, { head, main, commit }: { head: stri
 
 export async function merge(state: string, repo: string, pr: number, wanted?: string): Promise<Merged> {
   const limits = settings.repair;
-  const deadline = Date.now() + limits.job * 1000;
+  const deadline = clock() + limits.job * 1000;
   const job = join(state, "jobs", `${repo.split("/")[1]}-${pr}-${Date.now()}`);
   const workspace = join(job, "workspace");
   const project = new Project(state, repo, job, { ...settings.limits, build: limits.build, check: limits.build });

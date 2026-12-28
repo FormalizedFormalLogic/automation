@@ -42,8 +42,10 @@ const short = getTextFormatter({
   timestamp: "rfc3339",
   value: shown,
   format: ({ timestamp, level, category, message, record }) => {
-    const { error } = record.properties;
-    return `${timestamp} ${level} ${category}: ${message}${error === undefined ? "" : `\n${Bun.inspect(error)}`}`;
+    const { error, repository, number } = record.properties;
+    // The jobs done at the same time mix here.
+    const job = repository ? ` ${repository}#${number}` : "";
+    return `${timestamp} ${level} ${category}${job}: ${message}${error === undefined ? "" : `\n${Bun.inspect(error)}`}`;
   },
 });
 
