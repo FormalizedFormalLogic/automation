@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import type { z } from "zod";
-import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
+import { collect, pullRequest, Refused, rejections, Stuck } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
 import { clock, step } from "./progress.ts";
@@ -24,10 +24,10 @@ import {
 
 const logger = getLogger("review");
 
-export { Refused };
+export { Refused, Stuck };
 
 /** Lean cannot be used on the pull request as it is at `head`. Another commit may change that. */
-export class Unusable extends Refused {
+export class Unusable extends Stuck {
   readonly head: string;
 
   constructor(reason: string, head: string) {
@@ -127,9 +127,8 @@ async function build(project: Project, head: string): Promise<void> {
     await project.build(head);
   } catch (error) {
     if (!(error instanceof LeanError)) throw error;
-    logger.warn("Lean cannot be used", { output: error.message });
-    const plain = !error.message.includes("\n") && error.message.length < 100;
-    throw new Unusable(plain ? error.message : "the pull request does not build here", head);
+    logger.warn("the pull request does not build", { output: error.message });
+    throw new Unusable("the pull request does not build", head);
   }
 }
 
@@ -200,7 +199,7 @@ export async function withModel<T>(use: (model: Model, name: string) => Promise<
       if (!(error instanceof ModelError)) throw error;
     }
   }
-  throw new Refused("no model gave an answer");
+  throw new Stuck("no model gave an answer");
 }
 
 /** What is wanted of a review. */

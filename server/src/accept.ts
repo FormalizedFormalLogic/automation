@@ -62,7 +62,7 @@ export async function accept(state: string, repo: string, pr: number, id: number
           failed = { edits: change.edits, error: error.message };
         }
       }
-      throw new Refused("no version of it builds");
+      throw new Refused("no version of it worked");
     });
   });
 }

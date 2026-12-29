@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Refused } from "./evidence.ts";
+import { Stuck } from "./evidence.ts";
 import { during, waiting } from "./progress.ts";
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
 import settings from "./settings.ts";
@@ -312,7 +312,7 @@ export class Project {
       logger.warn("{what}: there was no room on the machine", { what });
       this.lost += Date.now() - started + this.limits.pause * 1000;
       if (this.lost > this.limits.patience * 1000) {
-        throw new Refused("the machine that builds it was short of memory or time for too long");
+        throw new Stuck("the machine that builds it was short of memory or time for too long");
       }
       await during("waiting for room on the machine", Bun.sleep(this.limits.pause * 1000));
     }

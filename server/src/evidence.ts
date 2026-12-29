@@ -16,6 +16,9 @@ const logger = getLogger("evidence");
 /** What was asked for cannot be done, for a reason worth telling whoever asked. */
 export class Refused extends Error {}
 
+/** It cannot be done because of a build or of this machine. That is said in the log only, never on GitHub or the dashboard. */
+export class Stuck extends Error {}
+
 /** Wait until GitHub takes requests again, rather than fail, but not more than twice for one request. */
 function waitOut(seconds: number, { url }: { url?: string }, _: unknown, retries: number): boolean {
   logger.warn("GitHub limits the requests to {url} for {seconds}s", { url, seconds });

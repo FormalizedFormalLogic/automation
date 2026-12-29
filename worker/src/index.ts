@@ -32,11 +32,12 @@ interface Result {
   request?: number;
   /** The check that shows how far a review is. */
   check?: number;
+  /** A `failure` is empty if the server keeps the reason to itself. */
   outcome:
     | { started: true }
     | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
     | { commit: { head: string; files: { path: string; contents: string }[] } }
-    | { held: { head: string; reason: string; language: Language; message: string } }
+    | { held: { head: string; language: Language; message: string } }
     | { failure: string };
 }
 
@@ -96,6 +97,9 @@ const BUMP = "update-deps";
 const REPAIR = "refactor: Adapt to the updated dependencies";
 /** A repair that passed on our machine and still fails its checks is repaired again no more often than this. */
 const REPAIRS = 2;
+/** What the checks say if there is no reason to give. */
+const AGAIN = "Running the failed checks again has it tried again.";
+const REQUEUE = "Queueing it again has it tried again.";
 /** The check on a pull request that is reviewed. */
 const REVIEW = "AI review";
 /** The check on a pull request that main is merged into. */
@@ -214,9 +218,8 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
   }
   if ("held" in outcome) {
     // Nobody is told by a comment: the review comes once it can.
-    const { reason, ...review } = outcome.held;
-    await dashboard(env).hold({ repository, number: pr, comment: request, ...review });
-    const summary = `Lean cannot be used: ${reason}. The review is tried again when the pull request has another commit, and done once that builds.`;
+    await dashboard(env).hold({ repository, number: pr, comment: request, ...outcome.held });
+    const summary = "The review is done later. It is tried again when something is pushed to the pull request.";
     if (run) await settled(github.rest.checks.update({ ...run, conclusion: "neutral", output: { title: "On hold", summary } }));
     // That commit may be there already.
     await settled(resume(app, repository, env, pr));
@@ -224,14 +227,16 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
   }
   if ("failure" in outcome) {
     if (comment) {
-      const body = `The change could not be made: ${outcome.failure}.`;
+      const body = `The change could not be made${because(outcome.failure)}`;
       await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
     } else {
-      const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
-      const which = request ? `The review asked for [here](${link})` : "The automatic review";
-      const body = `${which} could not be done: ${outcome.failure}.`;
-      await github.rest.issues.createComment({ ...target, issue_number: pr, body });
-      const output = { title: "The review could not be done", summary: outcome.failure };
+      // Without a reason to give, the check is enough.
+      if (outcome.failure) {
+        const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
+        const which = request ? `The review asked for [here](${link})` : "The automatic review";
+        await github.rest.issues.createComment({ ...target, issue_number: pr, body: `${which} could not be done${because(outcome.failure)}` });
+      }
+      const output = { title: "The review could not be done", summary: outcome.failure || "`@ffl-automaton review` asks for it again." };
       if (run) await settled(github.rest.checks.update({ ...run, conclusion: "neutral", output }));
     }
     return true;
@@ -284,8 +289,8 @@ async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): 
     return true;
   }
   if ("failure" in bump) {
-    await say(`The project could not be repaired: ${bump.failure}.`);
-    await conclude("neutral", "The project could not be repaired", bump.failure);
+    await say(`The project could not be repaired${because(bump.failure)}`);
+    await conclude("neutral", "The project could not be repaired", bump.failure || AGAIN);
     return true;
   }
   const { head, files, deleted, summary, author } = bump.repaired;
@@ -430,8 +435,8 @@ async function land(app: App, { repository, pr, check, merge }: Merged, env: Env
     return true;
   }
   if ("failure" in merge) {
-    await say(`\`main\` could not be merged into this: ${merge.failure}. Queueing it again, or turning auto-merge off and on, has it tried again.`);
-    await conclude("neutral", "`main` could not be merged into this", merge.failure);
+    await say(`\`main\` could not be merged into this${because(merge.failure)} Queueing it again, or turning auto-merge off and on, has it tried again.`);
+    await conclude("neutral", "`main` could not be merged into this", merge.failure || REQUEUE);
     return true;
   }
   const { head, main, tree, repair } = merge.merged;
@@ -519,7 +524,7 @@ async function propose(app: App, { issue, outcome }: Answer, env: Env): Promise<
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
   const github = await client(app, installation.id, target.repo, { issues: "write", contents: "write" });
   if ("failure" in outcome) {
-    const body = `No pull request was opened for this: ${outcome.failure}.`;
+    const body = `No pull request was opened for this${because(outcome.failure)}`;
     await github.rest.issues.createComment({ ...target, issue_number: issue, body });
     return true;
   }
@@ -565,6 +570,9 @@ async function hasPullRequest(github: Octokit, target: { owner: string; repo: st
   const { repository } = await github.graphql<Found>(query, { ...target, issue });
   return repository.issue.closedByPullRequestsReferences.totalCount > 0;
 }
+
+/** The end of a sentence that says what could not be done. */
+const because = (reason: string) => (reason ? `: ${reason}.` : ".");
 
 // What was posted is there: a failure after it must not make the server send it again.
 async function settled(update: Promise<unknown>) {
