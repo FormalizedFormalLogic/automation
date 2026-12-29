@@ -102,8 +102,6 @@ the project: \`Foo/Bar.lean\`, not \`head/Foo/Bar.lean\`. Use them to try what y
 existing proof, \`lean_goal\` and \`lean_hover_info\` to look around. They cannot change the project.
 `;
 
-const WITHOUT_LEAN = "Lean is not available for this review. Leave `edits` empty and `demonstration` null.\n";
-
 const ANSWER = `\
 - \`file\` is relative to \`head/\`, and the lines are those of the file in \`head/\`, inside a hunk of the \
 diff.
@@ -133,12 +131,12 @@ ${message}
 
 `;
 
-export const reviewPrompt = async (language: Language, message: string, lean: boolean) => `\
+export const reviewPrompt = async (language: Language, message: string) => `\
 Review a pull request to a Lean 4 project, following the directions below.
 
 ${LAYOUT}
 ${REJECTIONS}
-${lean ? WITH_LEAN : WITHOUT_LEAN}
+${WITH_LEAN}
 # Directions for the review
 
 ${await directions()}
@@ -148,7 +146,7 @@ Return the points as \`findings\`, possibly none. Write each \`comment\` in ${WO
 
 ${ANSWER}`;
 
-export async function checkPrompt(findings: Finding[], message: string, lean: boolean): Promise<string> {
+export async function checkPrompt(findings: Finding[], message: string): Promise<string> {
   const listed = JSON.stringify(findings.map((finding, index) => ({ index, ...finding })), null, 1);
   return `\
 Another reviewer made the points listed at the end about a pull request to a Lean 4 project. Try to \
@@ -159,7 +157,7 @@ whether they show what the comment says, and whether the change is an improvemen
 
 ${LAYOUT}
 ${REJECTIONS}
-${lean ? WITH_LEAN : WITHOUT_LEAN}
+${WITH_LEAN}
 # Directions the points must satisfy
 
 ${await directions()}

@@ -3,11 +3,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
-import { collect, pullRequest, Refused } from "./evidence.ts";
+import { collect, pullRequest, Refused, Skipped } from "./evidence.ts";
 import { git, LeanError, PINS, Project } from "./lean.ts";
 import { clock, step } from "./progress.ts";
 import { mergePrompt } from "./prompts.ts";
-import { Skipped } from "./repair.ts";
 import { inLibrary, withModel } from "./review.ts";
 import { run } from "./sandbox.ts";
 import settings from "./settings.ts";

@@ -87,7 +87,6 @@ A claim that Lean can decide is not made on trust. **Propose the change itself, 
 - **A demonstration proves what the comment says**, and nothing weaker. That something compiles is not evidence for a different claim.
 - **Whether a definition means what it should, or a lemma is worth keeping, is not for Lean to decide.** Neither is a change too large to propose. Such a point is a question. It rests on evidence that can be looked up, and does not claim that an alternative would work.
 - **Do not turn a claim into a question because it could not be shown.** If the check fails, first suspect the claim.
-- If Lean is not available for a review, every point is a question.
 
 An empty review is a good result. Do not fill it up.
 

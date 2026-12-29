@@ -36,6 +36,7 @@ interface Result {
     | { started: true }
     | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
     | { commit: { head: string; files: { path: string; contents: string }[] } }
+    | { skipped: string }
     | { failure: string };
 }
 
@@ -206,6 +207,12 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
     // Points are no verdict either, so the check succeeds with them. The first line says how many there are.
     const output = { title: body?.split("\n")[0] ?? "", summary: `[The review](${review.html_url}) of ${commit_id}` };
     if (run) await settled(github.rest.checks.update({ ...run, conclusion: "success", details_url: review.html_url, output }));
+    return true;
+  }
+  if ("skipped" in outcome) {
+    // Nobody has to know, so there is no comment.
+    const output = { title: "Not reviewed", summary: outcome.skipped };
+    if (run) await settled(github.rest.checks.update({ ...run, conclusion: "neutral", output }));
     return true;
   }
   if ("failure" in outcome) {

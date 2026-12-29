@@ -23,8 +23,8 @@ import { remove } from "./lean.ts";
 import { startLog } from "./log.ts";
 import { type Merged, merge } from "./merge.ts";
 import { currentStatus, type Ended, type Job, onChange, track } from "./progress.ts";
-import { type Repaired, repair, Skipped } from "./repair.ts";
-import { Refused, review } from "./review.ts";
+import { type Repaired, repair } from "./repair.ts";
+import { Refused, review, Skipped } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
@@ -58,7 +58,7 @@ interface Result {
   request?: number;
   /** The check that shows how far a review is. */
   check?: number;
-  outcome: { started: true } | { review: Review } | { commit: Commit } | { failure: string };
+  outcome: { started: true } | { review: Review } | { commit: Commit } | { skipped: string } | { failure: string };
 }
 
 type Progress<T> = { started: true } | T | { skipped: string } | { failure: string };
@@ -249,7 +249,7 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
           ? { commit: await accept(STATE, repo, pr, wanted.apply, wanted.message) }
           : { review: await review(STATE, repo, pr, wanted.review) };
     } catch (error) {
-      outcome = failure(error);
+      outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
     }
     const handed = await handOver({ repository, pr, ...about, outcome });
     // Otherwise the check would go on for ever, and nobody would know.

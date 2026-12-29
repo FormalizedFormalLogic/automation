@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import type { z } from "zod";
-import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
+import { collect, pullRequest, Refused, rejections, Skipped } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
 import { clock, step } from "./progress.ts";
@@ -24,7 +24,7 @@ import {
 
 const logger = getLogger("review");
 
-export { Refused };
+export { Refused, Skipped };
 
 /** The points that survived the second look, the most important first. */
 export function select(findings: Finding[], verdicts: Verdict[]): Finding[] {
@@ -73,8 +73,6 @@ export interface Tools {
   language: Language;
   /** What the maintainer who asked said besides. */
   message: string;
-  /** Whether Lean can be used. */
-  lean: boolean;
 }
 
 /** The point with the outcome of its check, or nothing if it did not hold up. */
@@ -96,18 +94,18 @@ export async function settle(finding: Finding, tools: Tools, repairs = settings.
 export async function findPoints(tools: Tools): Promise<Point[]> {
   const deadline = clock() + settings.limits.job * 1000;
   step("looking for points");
-  const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message, tools.lean), Findings);
+  const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message), Findings);
   logger.info("{count} candidates", { count: findings.length });
   if (!findings.length) return [];
   step(`trying to refute ${findings.length} candidates`);
-  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message, tools.lean), Verdicts);
+  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message), Verdicts);
   for (const verdict of verdicts) logger.info("verdict {verdict}", { verdict });
   const points: Point[] = [];
   const selected = select(findings, verdicts);
   for (const [index, finding] of selected.entries()) {
     if (points.length === settings.points.total || clock() > deadline) break;
     step(`checking point ${index + 1} of ${selected.length}`);
-    const point = await settle(tools.lean ? finding : { ...finding, edits: [], demonstration: null }, tools);
+    const point = await settle(finding, tools);
     const questions = points.filter(({ checked }) => !checked).length;
     if (point && (point.checked || questions < settings.points.unchecked)) points.push(point);
   }
@@ -120,7 +118,7 @@ async function tryBuild(project: Project, base: string, head: string): Promise<s
     return null;
   } catch (error) {
     if (!(error instanceof LeanError)) throw error;
-    logger.warn("it goes on without Lean", { output: error.message });
+    logger.warn("Lean cannot be used", { output: error.message });
     const plain = !error.message.includes("\n") && error.message.length < 100;
     return plain ? error.message : "the pull request does not build here";
   }
@@ -170,7 +168,6 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
       read,
       async ask(model, prompt, schema) {
         const view = { workspace, packages: join(project.path, ".lake/packages"), timeout: settings.limits.model };
-        if (problem) return ask(model, prompt, schema, { ...view, lean: null });
         return project.explore(`explore-${++steps}`, (lean) => ask(model, prompt, schema, { ...view, lean }));
       },
       async check({ edits, demonstration }, most) {
@@ -207,22 +204,22 @@ export interface Wish {
   message?: string;
 }
 
-/** Review a pull request, and return what to post. */
+/** Review a pull request, and return what to post. Without Lean nothing could be checked, so then there is no review. */
 export async function review(state: string, repo: string, pr: number, wish: Wish): Promise<Review> {
   const { language, comment, message = "" } = wish;
   const request = comment ? `https://github.com/${repo}/pull/${pr}#issuecomment-${comment}` : null;
   return opened(state, repo, pr, async (pull) => {
     const { name: record, head, problem } = pull;
+    if (problem) throw new Skipped(`Lean could not be used: ${problem}`);
     await Bun.write(join(pull.workspace, "rejections.json"), JSON.stringify(await rejections(), null, 1));
     const outcome = await withModel(async (model, name): Promise<Outcome> => {
       const points = await findPoints({
         language,
         message,
-        lean: !problem,
         ask: (prompt, schema) => pull.ask(model, prompt, schema),
         check: async (finding) => void (await pull.check(finding, settings.points.changed_lines)),
       });
-      return { record, head, model: name, language, request, problem, points };
+      return { record, head, model: name, language, request, points };
     });
     await Bun.write(join(state, "records", `${record}.json`), JSON.stringify(outcome, null, 1));
     return writeUp(outcome, pull.diff, pull.read);

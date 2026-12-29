@@ -2,9 +2,11 @@
 
 What does the automated review, in a container on a machine of ours. It takes requests from a queue, two at a time, or as many as `parallel` in [`config.toml`](config.toml) says. For each it clones and builds the pull request, takes what that changes against the branch it is to be merged into, be it `main` or that of another pull request, asks a model for points, has the model try to refute them, builds every change proposed, and hands the result over to be posted.
 
+If the pull request changes the dependencies or does not build, nothing could be checked with Lean. Then no model is asked and nothing is posted; only the check "AI review" gives the reason.
+
 Only one of the requests uses Lean to build or to check something at any moment: the others wait for their turn, while the models are asked at the same time. The time that a request waits for another does not count against its limits. Requests for the same pull request are done one after the other. The Lean tools that a model tries things out with do not wait, or its time would run out; each takes up to about 5 GB, which every build leaves free for the other requests. If memory runs out all the same, they are ended before the build.
 
-If the machine runs out of memory or time while it builds, that says nothing about the pull request. The server then waits and builds again, and other builds wait with it. No review is posted until the build has succeeded or the code itself was rejected; after two hours lost this way it gives up, and says so in a comment instead. `pause` and `patience` in [`config.toml`](config.toml) set the times.
+If the machine runs out of memory or time while it builds, that says nothing about the pull request. The server then waits and builds again, and other builds wait with it. After two hours lost this way it gives up, and says so in a comment. `pause` and `patience` in [`config.toml`](config.toml) set the times.
 
 Before each build it looks at how much memory is free, on the machine and below the limit of the container, and has Lean compile only as many modules at once as fit. What starts on the machine later is not foreseen; for that there is the limit, and the building again.
 
