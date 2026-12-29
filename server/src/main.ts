@@ -24,7 +24,7 @@ import { startLog } from "./log.ts";
 import { type Merged, merge } from "./merge.ts";
 import { currentStatus, type Ended, type Job, onChange, track } from "./progress.ts";
 import { type Repaired, repair, Skipped } from "./repair.ts";
-import { Refused, review } from "./review.ts";
+import { Refused, review, Stuck, Unusable } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
@@ -49,6 +49,13 @@ type Request = z.infer<typeof Request>;
 /** The other thing it puts there: an issue about the directions that wants a pull request. */
 const Issue = z.object({ id: z.string().optional(), issue: z.int().positive() });
 
+/** A review that has to wait until Lean can be used, and what was wanted of it. */
+interface Held {
+  head: string;
+  language: Language;
+  message: string;
+}
+
 /** What the worker takes at `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
@@ -58,7 +65,8 @@ interface Result {
   request?: number;
   /** The check that shows how far a review is. */
   check?: number;
-  outcome: { started: true } | { review: Review } | { commit: Commit } | { failure: string };
+  /** A `failure` is empty if its reason is a build or this machine. */
+  outcome: { started: true } | { review: Review } | { commit: Commit } | { held: Held } | { failure: string };
 }
 
 type Progress<T> = { started: true } | T | { skipped: string } | { failure: string };
@@ -74,8 +82,8 @@ interface Answer {
 
 const STATE = "/state";
 const PAUSE = 10_000;
-/** What is said on GitHub of a result that could not be posted. */
-const LOST = { failure: "the result could not be handed over" };
+/** Of a result that could not be posted, nothing more is said on GitHub. */
+const LOST = { failure: "" };
 /** How often the worker is told that the server is still there. */
 const PULSE = 60_000;
 
@@ -185,10 +193,11 @@ function report(): void {
 
 /** What the dashboard says of a job that was handed over. */
 function ended(outcome: Exclude<Result["outcome"] | Answer["outcome"], { started: true }> | { repaired: Repaired } | { merged: Merged } | { skipped: string }, handed: "taken" | "outdated" | "lost"): Ended {
-  if (handed === "lost") return { result: "failed", text: LOST.failure };
+  if (handed === "lost") return { result: "failed", text: "it could not be done" };
   if (handed === "outdated") return { result: "skipped", text: "the pull request has moved on" };
-  if ("failure" in outcome) return { result: "failed", text: outcome.failure };
+  if ("failure" in outcome) return { result: "failed", text: outcome.failure || "it could not be done" };
   if ("skipped" in outcome) return { result: "skipped", text: outcome.skipped };
+  if ("held" in outcome) return { result: "skipped", text: "on hold" };
   if ("review" in outcome) return { result: "done", text: outcome.review.body.split("\n")[0]! };
   if ("draft" in outcome) return { result: "done", text: outcome.draft.title };
   if ("merged" in outcome) return { result: "done", text: outcome.merged.repair ? "merged and repaired" : "merged" };
@@ -196,17 +205,18 @@ function ended(outcome: Exclude<Result["outcome"] | Answer["outcome"], { started
   return { result: "done", text: `${count} ${count === 1 ? "file" : "files"} changed` };
 }
 
-/** What to tell whoever asked. */
+/** What to tell whoever asked. Whatever is not about what they asked for stays in the log. */
 function failure(error: unknown): { failure: string } {
-  // The details of anything unexpected may show this machine, so they stay in its log.
-  if (!(error instanceof Refused)) logger.error("something unexpected went wrong", { error });
-  return { failure: error instanceof Refused ? error.message : "something went wrong" };
+  if (error instanceof Refused) return { failure: error.message };
+  if (error instanceof Stuck) logger.warn("it could not be done: {reason}", { reason: error.message });
+  else logger.error("something unexpected went wrong", { error });
+  return { failure: "" };
 }
 
 async function answer(issue: number, attempts: number): Promise<Ended> {
   let outcome: Answer["outcome"];
   try {
-    if (attempts > 2) throw new Refused("it was interrupted twice");
+    if (attempts > 2) throw new Stuck("it was interrupted twice");
     outcome = { draft: await propose(STATE, issue) };
   } catch (error) {
     outcome = failure(error);
@@ -221,7 +231,7 @@ async function fix(repository: string, pr: number, kind: "repair" | "merge", { h
   await handOver(kind === "merge" ? { ...about, merge: { started: true } } : { ...about, bump: { started: true } });
   let outcome: { repaired: Repaired } | { merged: Merged } | { skipped: string } | { failure: string };
   try {
-    if (attempts > 2) throw new Refused("it was interrupted twice");
+    if (attempts > 2) throw new Stuck("it was interrupted twice");
     outcome = kind === "merge" ? { merged: await merge(STATE, repo, pr, head) } : { repaired: await repair(STATE, repo, pr, head) };
   } catch (error) {
     outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
@@ -242,14 +252,18 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
   for (let round = 0; ; round++) {
     let outcome: Exclude<Result["outcome"], { started: true }>;
     try {
-      if (attempts > 2) throw new Refused("it was interrupted twice");
+      if (attempts > 2) throw new Stuck("it was interrupted twice");
       if (round > 2) throw new Refused("the pull request keeps changing");
       outcome =
         "apply" in wanted
           ? { commit: await accept(STATE, repo, pr, wanted.apply, wanted.message) }
           : { review: await review(STATE, repo, pr, wanted.review) };
     } catch (error) {
-      outcome = failure(error);
+      if (error instanceof Unusable && "review" in wanted) {
+        logger.info("on hold: {reason}", { reason: error.message });
+        const { language, message } = wanted.review;
+        outcome = { held: { head: error.head, language, message } };
+      } else outcome = failure(error);
     }
     const handed = await handOver({ repository, pr, ...about, outcome });
     // Otherwise the check would go on for ever, and nobody would know.

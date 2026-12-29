@@ -32,10 +32,12 @@ interface Result {
   request?: number;
   /** The check that shows how far a review is. */
   check?: number;
+  /** A `failure` is empty if the server keeps the reason to itself. */
   outcome:
     | { started: true }
     | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
     | { commit: { head: string; files: { path: string; contents: string }[] } }
+    | { held: { head: string; language: Language; message: string } }
     | { failure: string };
 }
 
@@ -95,6 +97,11 @@ const BUMP = "update-deps";
 const REPAIR = "refactor: Adapt to the updated dependencies";
 /** A repair that passed on our machine and still fails its checks is repaired again no more often than this. */
 const REPAIRS = 2;
+/** What the checks say if there is no reason to give. */
+const AGAIN = "Running the failed checks again has it tried again.";
+const REQUEUE = "Queueing it again has it tried again.";
+/** The check on a pull request that is reviewed. */
+const REVIEW = "AI review";
 /** The check on a pull request that main is merged into. */
 const MERGE = "AI merge";
 /** A pull request whose checks fail in the merge queue is brought back there no more often than this. */
@@ -165,7 +172,7 @@ export default {
   // For what the webhooks missed: one that was not delivered, or a conflict that GitHub had not found yet.
   async scheduled(_: ScheduledController, env: Env, context: ExecutionContext): Promise<void> {
     const app = createApp(env, context);
-    const all = await Promise.allSettled(env.REPOSITORIES.map((repository) => unblock(app, repository, env)));
+    const all = await Promise.allSettled(env.REPOSITORIES.flatMap((repository) => [unblock(app, repository, env), resume(app, repository, env)]));
     for (const one of all) if (one.status === "rejected") console.error(one.reason);
   },
 };
@@ -204,20 +211,32 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
       comments,
     });
     // Points are no verdict either, so the check succeeds with them. The first line says how many there are.
-    const output = { title: body?.split("\n")[0] ?? "", summary: `[The review](${review.html_url}) of ${commit_id}` };
+    const output = { title: body?.split("\n")[0] ?? "", summary: `The project builds. [The review](${review.html_url}) of ${commit_id}` };
     if (run) await settled(github.rest.checks.update({ ...run, conclusion: "success", details_url: review.html_url, output }));
+    await settled(dashboard(env).release({ repository, number: pr }));
+    return true;
+  }
+  if ("held" in outcome) {
+    // Nobody is told by a comment: the review comes once it can.
+    await dashboard(env).hold({ repository, number: pr, comment: request, ...outcome.held });
+    const summary = "The review is done later. It is tried again when something is pushed to the pull request.";
+    if (run) await settled(github.rest.checks.update({ ...run, conclusion: "neutral", output: { title: "On hold", summary } }));
+    // That commit may be there already.
+    await settled(resume(app, repository, env, pr));
     return true;
   }
   if ("failure" in outcome) {
     if (comment) {
-      const body = `The change could not be made: ${outcome.failure}.`;
+      const body = `The change could not be made${because(outcome.failure)}`;
       await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
     } else {
-      const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
-      const which = request ? `The review asked for [here](${link})` : "The automatic review";
-      const body = `${which} could not be done: ${outcome.failure}.`;
-      await github.rest.issues.createComment({ ...target, issue_number: pr, body });
-      const output = { title: "The review could not be done", summary: outcome.failure };
+      // Without a reason to give, the check is enough.
+      if (outcome.failure) {
+        const link = `https://github.com/${target.owner}/${target.repo}/pull/${pr}#issuecomment-${request}`;
+        const which = request ? `The review asked for [here](${link})` : "The automatic review";
+        await github.rest.issues.createComment({ ...target, issue_number: pr, body: `${which} could not be done${because(outcome.failure)}` });
+      }
+      const output = { title: "The review could not be done", summary: outcome.failure || "`@ffl-automaton review` asks for it again." };
       if (run) await settled(github.rest.checks.update({ ...run, conclusion: "neutral", output }));
     }
     return true;
@@ -270,8 +289,8 @@ async function fix(app: App, { repository, pr, check, bump }: Fixed, env: Env): 
     return true;
   }
   if ("failure" in bump) {
-    await say(`The project could not be repaired: ${bump.failure}.`);
-    await conclude("neutral", "The project could not be repaired", bump.failure);
+    await say(`The project could not be repaired${because(bump.failure)}`);
+    await conclude("neutral", "The project could not be repaired", bump.failure || AGAIN);
     return true;
   }
   const { head, files, deleted, summary, author } = bump.repaired;
@@ -416,8 +435,8 @@ async function land(app: App, { repository, pr, check, merge }: Merged, env: Env
     return true;
   }
   if ("failure" in merge) {
-    await say(`\`main\` could not be merged into this: ${merge.failure}. Queueing it again, or turning auto-merge off and on, has it tried again.`);
-    await conclude("neutral", "`main` could not be merged into this", merge.failure);
+    await say(`\`main\` could not be merged into this${because(merge.failure)} Queueing it again, or turning auto-merge off and on, has it tried again.`);
+    await conclude("neutral", "`main` could not be merged into this", merge.failure || REQUEUE);
     return true;
   }
   const { head, main, tree, repair } = merge.merged;
@@ -505,7 +524,7 @@ async function propose(app: App, { issue, outcome }: Answer, env: Env): Promise<
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
   const github = await client(app, installation.id, target.repo, { issues: "write", contents: "write" });
   if ("failure" in outcome) {
-    const body = `No pull request was opened for this: ${outcome.failure}.`;
+    const body = `No pull request was opened for this${because(outcome.failure)}`;
     await github.rest.issues.createComment({ ...target, issue_number: issue, body });
     return true;
   }
@@ -552,6 +571,9 @@ async function hasPullRequest(github: Octokit, target: { owner: string; repo: st
   return repository.issue.closedByPullRequestsReferences.totalCount > 0;
 }
 
+/** The end of a sentence that says what could not be done. */
+const because = (reason: string) => (reason ? `: ${reason}.` : ".");
+
 // What was posted is there: a failure after it must not make the server send it again.
 async function settled(update: Promise<unknown>) {
   await update.catch((error) => console.error(error));
@@ -584,6 +606,51 @@ async function enqueue(env: Env, wanted: Omit<Wanted, "id"> | { issue: number },
   await settled(dashboard(env).ask({ id, ...about }));
 }
 
+/** Put a review in the queue, with a check on the pull request that shows how far it is. */
+async function askReview(
+  github: Octokit,
+  env: Env,
+  repository: string,
+  pull: { number: number; title: string; head: { sha: string }; user: { login: string } | null },
+  review: { language: Language | null; comment?: number; message: string },
+): Promise<void> {
+  const target = { owner: env.OWNER, repo: repository };
+  const { data: check } = await github.rest.checks.create({ ...target, name: REVIEW, head_sha: pull.head.sha, status: "queued" });
+  const language = review.language ?? (languages as Record<string, Language>)[pull.user?.login ?? ""] ?? "en";
+  const about = { kind: "review", repository, number: pull.number, title: pull.title } as const;
+  await enqueue(env, { repository, pr: pull.number, wanted: { review: { ...review, language, check: check.id } } }, about);
+}
+
+/** Ask again for the reviews on hold whose pull requests have another commit, or only for that of `number`. */
+async function resume(app: App, repository: string, env: Env, number?: number): Promise<void> {
+  const all = await dashboard(env).held(repository);
+  const held = all.filter((review) => number === undefined || review.number === number);
+  if (!held.length) return;
+  const target = { owner: env.OWNER, repo: repository };
+  const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
+  const github = await client(app, installation.id, target.repo, { checks: "write" });
+  for (const review of held) {
+    const { data: pull } = await github.rest.pulls.get({ ...target, pull_number: review.number });
+    if (pull.state !== "open") {
+      await dashboard(env).release(review);
+      continue;
+    }
+    // A draft is not reviewed unless somebody asked for it.
+    if (pull.head.sha === review.head || (pull.draft && !review.comment)) continue;
+    if (!(await dashboard(env).release(review))) continue;
+    try {
+      const { language, comment, message } = review;
+      // Somebody may have asked for a review of that commit already. One that was on hold there before does not count.
+      const { data: runs } = await github.rest.checks.listForRef({ ...target, ref: pull.head.sha, check_name: REVIEW });
+      const taken = runs.check_runs.some(({ status, conclusion }) => status !== "completed" || conclusion === "success");
+      if (!taken) await askReview(github, env, repository, pull, { language, comment, message });
+    } catch (error) {
+      await dashboard(env).hold(review);
+      throw error;
+    }
+  }
+}
+
 function createApp(env: Env, context: ExecutionContext): App {
   const app = new App({
     appId: env.APP_ID,
@@ -593,20 +660,6 @@ function createApp(env: Env, context: ExecutionContext): App {
   });
 
   const ask = (wanted: Omit<Wanted, "id"> | { issue: number }, about: Omit<Asked, "id">) => enqueue(env, wanted, about);
-
-  // Put a review in the queue, with a check on the pull request that shows how far it is.
-  const askReview = async (
-    github: Octokit,
-    repository: string,
-    pull: { number: number; title: string; head: { sha: string }; user: { login: string } | null },
-    review: { language: Language | null; comment?: number; message: string },
-  ) => {
-    const target = { owner: env.OWNER, repo: repository };
-    const { data: check } = await github.rest.checks.create({ ...target, name: "AI review", head_sha: pull.head.sha, status: "queued" });
-    const language = review.language ?? (languages as Record<string, Language>)[pull.user?.login ?? ""] ?? "en";
-    const about = { kind: "review", repository, number: pull.number, title: pull.title } as const;
-    await ask({ repository, pr: pull.number, wanted: { review: { ...review, language, check: check.id } } }, about);
-  };
 
   app.webhooks.on("issue_comment.created", async ({ payload }) => {
     const { repository, issue, comment, installation } = payload;
@@ -623,7 +676,7 @@ function createApp(env: Env, context: ExecutionContext): App {
 
     const { language, message } = asked;
     const { data: pull } = await github.rest.pulls.get({ ...target, pull_number: issue.number });
-    await askReview(github, target.repo, pull, { language, comment: comment.id, message });
+    await askReview(github, env, target.repo, pull, { language, comment: comment.id, message });
     await github.rest.reactions.createForIssueComment({ ...target, comment_id: comment.id, content: "eyes" });
   });
 
@@ -640,7 +693,14 @@ function createApp(env: Env, context: ExecutionContext): App {
     const labels = payload.action === "labeled" ? [payload.label] : pull.labels;
     if (!labels.some((label) => label && REVIEWED.includes(label.name))) return;
     const github = await client(app, installation.id, repository.name, { checks: "write" });
-    await askReview(github, repository.name, pull, { language: null, message: "" });
+    await askReview(github, env, repository.name, pull, { language: null, message: "" });
+  });
+
+  // Lean may be usable on what was pushed, if it was not before.
+  app.webhooks.on("pull_request.synchronize", async ({ payload }) => {
+    const { repository, pull_request: pull } = payload;
+    if (repository.owner.login !== env.OWNER || !env.REPOSITORIES.includes(repository.name)) return;
+    await resume(app, repository.name, env, pull.number);
   });
 
   // A pull request that the merge queue dropped, or that had a conflict already when auto-merge was enabled.

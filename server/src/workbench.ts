@@ -92,7 +92,7 @@ export class Workbench {
       builds = await this.audit();
       if (builds) return proposal;
     }
-    throw new Refused("no version of the repair builds");
+    throw new Refused("no repair was found");
   }
 
   /** All or nothing. Throws `LeanError` if it cannot be done. */

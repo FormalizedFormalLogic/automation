@@ -97,11 +97,11 @@ export async function repair(state: string, repo: string, pr: number, wanted?: s
       await project.buildDependencies(await imported(project, tree));
     } catch (error) {
       if (!(error instanceof LeanError)) throw error;
-      throw new Skipped("a dependency does not build with these pins, and has to be repaired first");
+      throw new Skipped("a dependency has to be repaired first");
     }
 
     const bench = new Workbench(project, job, workspace, ours);
-    if (await bench.audit()) throw new Skipped("the project builds here, so what failed is something else");
+    if (await bench.audit()) throw new Skipped("the code needs no repair");
 
     return await withModel(async (model) => {
       const attempt = async (aligning: boolean, rounds: number): Promise<Repaired> => {

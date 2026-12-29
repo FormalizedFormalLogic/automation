@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Refused } from "./evidence.ts";
+import { Stuck } from "./evidence.ts";
 import { during, waiting } from "./progress.ts";
 import { PATH, run, sandbox, TimeoutError } from "./sandbox.ts";
 import settings from "./settings.ts";
@@ -162,11 +162,9 @@ export class Project {
     return this.git("merge-base", "origin/HEAD", head);
   }
 
-  /** Clone the project and build the commit of main the pull request starts from, which is returned. */
-  async prepare(pr: number, head: string): Promise<string> {
-    const base = await this.clone(pr, head);
-    await this.buildTrusted(base);
-    return base;
+  /** Whether other dependencies are pinned at `head`. What is fetched and built with the network is what `base` pins. */
+  async repinned(base: string, head: string): Promise<boolean> {
+    return (await this.git("diff", "--name-only", base, head, "--", ...PINS)) !== "";
   }
 
   /** Build a commit that is on main, with the network. */
@@ -185,13 +183,10 @@ export class Project {
   }
 
   /**
-   * Build the pull request, or throw `LeanError` if that is its own fault. Its checks build it too, on
-   * smaller machines, so running out of memory or time is taken for a fault of this one.
+   * Build the pull request, which must not be `repinned`, or throw `LeanError` if it fails by its own fault. Its
+   * checks build it too, on smaller machines, so running out of memory or time is taken for a fault of this one.
    */
-  async build(base: string, head: string): Promise<void> {
-    if (await this.git("diff", "--name-only", base, head, "--", ...PINS)) {
-      throw new LeanError("the pull request changes the dependencies");
-    }
+  async build(head: string): Promise<void> {
     await this.git("checkout", "--quiet", "--detach", head);
     const place = this.place(["--bind", this.path, "/work"]);
     await this.run("building the pull request", place, 'lake build "$1" --wfail', { timeout: this.limits.build, known: true });
@@ -317,7 +312,7 @@ export class Project {
       logger.warn("{what}: there was no room on the machine", { what });
       this.lost += Date.now() - started + this.limits.pause * 1000;
       if (this.lost > this.limits.patience * 1000) {
-        throw new Refused("the machine that builds it was short of memory or time for too long");
+        throw new Stuck("the machine that builds it was short of memory or time for too long");
       }
       await during("waiting for room on the machine", Bun.sleep(this.limits.pause * 1000));
     }
