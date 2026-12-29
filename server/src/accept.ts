@@ -30,8 +30,7 @@ async function recorded(state: string, comment: string): Promise<Edit[]> {
 /** The commit that does what the comment proposes, and what the maintainer asks for in `message`. The project builds with it. */
 export async function accept(state: string, repo: string, pr: number, id: number, message = ""): Promise<Commit> {
   const comment = await reviewComment(repo, id);
-  return opened(state, repo, pr, async ({ head, problem, ask, check }) => {
-    if (problem) throw new Refused(problem);
+  return opened(state, repo, pr, async ({ head, ask, check }) => {
     const attempt = async (edits: Edit[]): Promise<Commit> => {
       step("building with the change");
       const sources = await check({ edits, demonstration: null });

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import type { z } from "zod";
-import { collect, pullRequest, Refused, rejections, Skipped } from "./evidence.ts";
+import { collect, pullRequest, Refused, rejections } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
 import { clock, step } from "./progress.ts";
@@ -24,7 +24,17 @@ import {
 
 const logger = getLogger("review");
 
-export { Refused, Skipped };
+export { Refused };
+
+/** Lean cannot be used on the pull request as it is at `head`. Another commit may change that. */
+export class Unusable extends Refused {
+  readonly head: string;
+
+  constructor(reason: string, head: string) {
+    super(reason);
+    this.head = head;
+  }
+}
 
 /** The points that survived the second look, the most important first. */
 export function select(findings: Finding[], verdicts: Verdict[]): Finding[] {
@@ -112,15 +122,14 @@ export async function findPoints(tools: Tools): Promise<Point[]> {
   return points;
 }
 
-async function tryBuild(project: Project, base: string, head: string): Promise<string | null> {
+async function build(project: Project, head: string): Promise<void> {
   try {
-    await project.build(base, head);
-    return null;
+    await project.build(head);
   } catch (error) {
     if (!(error instanceof LeanError)) throw error;
     logger.warn("Lean cannot be used", { output: error.message });
     const plain = !error.message.includes("\n") && error.message.length < 100;
-    return plain ? error.message : "the pull request does not build here";
+    throw new Unusable(plain ? error.message : "the pull request does not build here", head);
   }
 }
 
@@ -131,15 +140,13 @@ export interface Pull {
   workspace: string;
   head: string;
   diff: string;
-  /** Why Lean cannot be used, if it cannot. */
-  problem: string | null;
   read: Read;
   ask<T>(model: Model, prompt: string, schema: z.ZodType<T>): Promise<T>;
   /** The new text of the edited files. Throws `LeanError` if the project does not build with them. */
   check(proposal: Pick<Finding, "edits" | "demonstration">, most?: number): Promise<Map<string, string>>;
 }
 
-/** Prepare a pull request for as long as `use` takes. `state` is where toolchains and records are kept. */
+/** Prepare a pull request for as long as `use` takes, or throw `Unusable`. `state` is where toolchains and records are kept. */
 export async function opened<T>(state: string, repo: string, pr: number, use: (pull: Pull) => Promise<T>): Promise<T> {
   const name = `${repo.split("/")[1]}-${pr}-${Date.now()}`;
   const job = join(state, "jobs", name);
@@ -151,11 +158,13 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
     step("preparing the project");
     // Only what is on main is built with the network. What the pull request changes is another matter: it may be
     // based on the branch of another one, and GitHub takes comments only on the lines that differ from that.
-    const trusted = await project.prepare(pr, head);
+    const trusted = await project.clone(pr, head);
+    if (await project.repinned(trusted, head)) throw new Unusable("the pull request changes the dependencies", head);
+    await project.buildTrusted(trusted);
     const base = await project.git("merge-base", `origin/${target}`, head);
     const diff = await collect(project, { base, head, evidence }, workspace);
     step("building the pull request");
-    const problem = await tryBuild(project, trusted, head);
+    await build(project, head);
 
     const read = reader(join(workspace, "head"));
     let steps = 0;
@@ -164,7 +173,6 @@ export async function opened<T>(state: string, repo: string, pr: number, use: (p
       workspace,
       head,
       diff,
-      problem,
       read,
       async ask(model, prompt, schema) {
         const view = { workspace, packages: join(project.path, ".lake/packages"), timeout: settings.limits.model };
@@ -204,13 +212,12 @@ export interface Wish {
   message?: string;
 }
 
-/** Review a pull request, and return what to post. Without Lean nothing could be checked, so then there is no review. */
+/** Review a pull request, and return what to post. Without Lean nothing could be checked, so then it throws `Unusable`. */
 export async function review(state: string, repo: string, pr: number, wish: Wish): Promise<Review> {
   const { language, comment, message = "" } = wish;
   const request = comment ? `https://github.com/${repo}/pull/${pr}#issuecomment-${comment}` : null;
   return opened(state, repo, pr, async (pull) => {
-    const { name: record, head, problem } = pull;
-    if (problem) throw new Skipped(`Lean could not be used: ${problem}`);
+    const { name: record, head } = pull;
     await Bun.write(join(pull.workspace, "rejections.json"), JSON.stringify(await rejections(), null, 1));
     const outcome = await withModel(async (model, name): Promise<Outcome> => {
       const points = await findPoints({

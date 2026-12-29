@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
-import { collect, pullRequest, Refused, Skipped } from "./evidence.ts";
+import { collect, pullRequest, Refused } from "./evidence.ts";
 import { git, LeanError, Project } from "./lean.ts";
 import { clock, step } from "./progress.ts";
 import { bumpPrompt } from "./prompts.ts";
@@ -23,6 +23,9 @@ export interface Repaired {
   summary: string;
   author: string;
 }
+
+/** There is nothing to repair here, for a reason that needs nobody's attention. */
+export class Skipped extends Error {}
 
 const PINS = ["lake-manifest.json", "lakefile.toml", "lean-toolchain"];
 

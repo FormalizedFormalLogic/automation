@@ -36,6 +36,19 @@ interface State {
   jobs: Job[];
 }
 
+/** A review that waits until Lean can be used on its pull request, which takes another commit than `head`. */
+export interface Held {
+  repository: string;
+  number: number;
+  head: string;
+  language: "en" | "ja";
+  /** The comment that asked for it, if one did, and what it said besides. */
+  comment?: number;
+  message: string;
+}
+
+const place = ({ repository, number }: Pick<Held, "repository" | "number">) => `held:${repository}#${number}`;
+
 const KEPT = 50;
 /** The queue forgets a request after four days. */
 const FORGOTTEN = 4 * 24 * 60 * 60 * 1000;
@@ -54,6 +67,20 @@ export class Dashboard extends DurableObject {
     for (const job of recent) merge(state.jobs, job);
     for (const { steps: _, ...job } of running) merge(state.jobs, job);
     await this.save(state);
+  }
+
+  /** Keep a review for later, in place of one that waits for the same pull request. The page does not show it. */
+  async hold(review: Held): Promise<void> {
+    await this.ctx.storage.put(place(review), review);
+  }
+
+  async held(repository: string): Promise<Held[]> {
+    return [...(await this.ctx.storage.list<Held>({ prefix: `held:${repository}#` })).values()];
+  }
+
+  /** Whether it was still there: of several that want to go on with it, only one may. */
+  async release(review: Pick<Held, "repository" | "number">): Promise<boolean> {
+    return this.ctx.storage.delete(place(review));
   }
 
   /** What the page asks for. What the server does not do and has not ended is waiting. */

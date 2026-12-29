@@ -23,8 +23,8 @@ import { remove } from "./lean.ts";
 import { startLog } from "./log.ts";
 import { type Merged, merge } from "./merge.ts";
 import { currentStatus, type Ended, type Job, onChange, track } from "./progress.ts";
-import { type Repaired, repair } from "./repair.ts";
-import { Refused, review, Skipped } from "./review.ts";
+import { type Repaired, repair, Skipped } from "./repair.ts";
+import { Refused, review, Unusable } from "./review.ts";
 import { PATH } from "./sandbox.ts";
 import settings from "./settings.ts";
 import { Language, type Review } from "./text.ts";
@@ -49,6 +49,14 @@ type Request = z.infer<typeof Request>;
 /** The other thing it puts there: an issue about the directions that wants a pull request. */
 const Issue = z.object({ id: z.string().optional(), issue: z.int().positive() });
 
+/** A review that has to wait until Lean can be used, and what was wanted of it. */
+interface Held {
+  head: string;
+  reason: string;
+  language: Language;
+  message: string;
+}
+
 /** What the worker takes at `/results`, as JSON, signed the way GitHub signs its webhooks. */
 interface Result {
   repository: string;
@@ -58,7 +66,7 @@ interface Result {
   request?: number;
   /** The check that shows how far a review is. */
   check?: number;
-  outcome: { started: true } | { review: Review } | { commit: Commit } | { skipped: string } | { failure: string };
+  outcome: { started: true } | { review: Review } | { commit: Commit } | { held: Held } | { failure: string };
 }
 
 type Progress<T> = { started: true } | T | { skipped: string } | { failure: string };
@@ -189,6 +197,7 @@ function ended(outcome: Exclude<Result["outcome"] | Answer["outcome"], { started
   if (handed === "outdated") return { result: "skipped", text: "the pull request has moved on" };
   if ("failure" in outcome) return { result: "failed", text: outcome.failure };
   if ("skipped" in outcome) return { result: "skipped", text: outcome.skipped };
+  if ("held" in outcome) return { result: "skipped", text: `on hold: ${outcome.held.reason}` };
   if ("review" in outcome) return { result: "done", text: outcome.review.body.split("\n")[0]! };
   if ("draft" in outcome) return { result: "done", text: outcome.draft.title };
   if ("merged" in outcome) return { result: "done", text: outcome.merged.repair ? "merged and repaired" : "merged" };
@@ -249,7 +258,10 @@ async function work({ repository, pr, wanted }: Request, attempts: number): Prom
           ? { commit: await accept(STATE, repo, pr, wanted.apply, wanted.message) }
           : { review: await review(STATE, repo, pr, wanted.review) };
     } catch (error) {
-      outcome = error instanceof Skipped ? { skipped: error.message } : failure(error);
+      if (error instanceof Unusable && "review" in wanted) {
+        const { language, message } = wanted.review;
+        outcome = { held: { head: error.head, reason: error.message, language, message } };
+      } else outcome = failure(error);
     }
     const handed = await handOver({ repository, pr, ...about, outcome });
     // Otherwise the check would go on for ever, and nobody would know.

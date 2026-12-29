@@ -162,11 +162,9 @@ export class Project {
     return this.git("merge-base", "origin/HEAD", head);
   }
 
-  /** Clone the project and build the commit of main the pull request starts from, which is returned. */
-  async prepare(pr: number, head: string): Promise<string> {
-    const base = await this.clone(pr, head);
-    await this.buildTrusted(base);
-    return base;
+  /** Whether other dependencies are pinned at `head`. What is fetched and built with the network is what `base` pins. */
+  async repinned(base: string, head: string): Promise<boolean> {
+    return (await this.git("diff", "--name-only", base, head, "--", ...PINS)) !== "";
   }
 
   /** Build a commit that is on main, with the network. */
@@ -185,13 +183,10 @@ export class Project {
   }
 
   /**
-   * Build the pull request, or throw `LeanError` if that is its own fault. Its checks build it too, on
-   * smaller machines, so running out of memory or time is taken for a fault of this one.
+   * Build the pull request, which must not be `repinned`, or throw `LeanError` if it fails by its own fault. Its
+   * checks build it too, on smaller machines, so running out of memory or time is taken for a fault of this one.
    */
-  async build(base: string, head: string): Promise<void> {
-    if (await this.git("diff", "--name-only", base, head, "--", ...PINS)) {
-      throw new LeanError("the pull request changes the dependencies");
-    }
+  async build(head: string): Promise<void> {
     await this.git("checkout", "--quiet", "--detach", head);
     const place = this.place(["--bind", this.path, "/work"]);
     await this.run("building the pull request", place, 'lake build "$1" --wfail', { timeout: this.limits.build, known: true });

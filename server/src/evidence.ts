@@ -16,9 +16,6 @@ const logger = getLogger("evidence");
 /** What was asked for cannot be done, for a reason worth telling whoever asked. */
 export class Refused extends Error {}
 
-/** It is not done, for a reason that needs nobody's attention. Only the check says so. */
-export class Skipped extends Error {}
-
 /** Wait until GitHub takes requests again, rather than fail, but not more than twice for one request. */
 function waitOut(seconds: number, { url }: { url?: string }, _: unknown, retries: number): boolean {
   logger.warn("GitHub limits the requests to {url} for {seconds}s", { url, seconds });
