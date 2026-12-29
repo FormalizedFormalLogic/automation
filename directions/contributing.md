@@ -22,7 +22,7 @@ Every step is a GitHub object: an issue, an assignment, a branch, a pull request
 An issue is one task of pull-request size. It states
 
 - the source;
-- the informal statement;
+- the informal statement, with each main result [in a box](#main-results-in-boxes);
 - what Foundation already provides;
 - optionally, a Lean signature;
 
@@ -106,15 +106,35 @@ CI checks the title of every pull request.
 
 **Keep it short**: `Closes #<n>` at the top, then a few lines on
 
-- what landed: the main definition or theorem, and the hypotheses that matter;
+- what landed: the main definition or theorem with its hypotheses, [in a box](#main-results-in-boxes);
 - where it comes from;
 - what a reviewer should know and CI cannot see: a deliberate departure from the source, a statement that changed, a check you did not run.
 
 Leave out the list of declarations, build output, checklists of passed checks, and "Route", "Verification" or "Design" sections. The diff and CI already say it, and it buries the lines that matter.
 
+### Main results in boxes
+
+In the body of an issue or a pull request, **state each main result in a GitHub alert of type `NOTE`**, one alert per result. In running text, between names and sources, a reader has to search for what the theorem is.
+
+```markdown
+> [!NOTE]
+> **Theorem** (`exists_infinite_primes`). For every natural number $n$ there is a prime $p$ with $n \le p$.
+```
+
+- **The box holds the hypotheses and the conclusion**, and nothing else. The source, departures from it and remarks on the proof stay outside.
+- **Only main results get a box**, not the lemmas on the way. A definition gets one, as `**Definition**`, if the issue or pull request is about it or the theorem needs it.
+- **In a pull request the box names the Lean declaration and says what that declaration says**, not a special case or a paraphrase of the source. Compare the two before marking the pull request ready.
+- **In an issue the name is left out**, since it is not fixed yet: `**Theorem.** For every …`.
+- **Between two boxes there is an empty line** that does not start with `>`. Otherwise GitHub makes one box of them.
+
 ### Text on GitHub
 
 In the text of issues, pull requests and comments, write mathematics in TeX and Lean in backticks, and **one paragraph per line**: GitHub renders `$…$` only when both ends are on the same line, so wrapping breaks formulas. (Docstrings are the opposite: Lean notation, wrapped at 100 characters.)
+
+GitHub also processes the inside of `$…$` as Markdown, which breaks some formulas:
+
+- **Write `\lt`, `\gt`, `\lbrace` and `\rbrace`** for `<`, `>`, `\{` and `\}`, and leave out the thin space `\,`. GitHub escapes `<` and `>`, and drops the backslash of the others.
+- **Write ``$`…`$`` instead of `$…$` for a formula with `*`, or with `_` after a bracket.** GitHub can read these as emphasis, which breaks the formulas of the whole paragraph: two of `\mathrm{id}_\alpha` in one paragraph are enough. Inside ``$`…`$`` they are safe.
 
 ## Disclosing AI involvement
 
