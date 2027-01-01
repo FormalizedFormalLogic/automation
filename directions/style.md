@@ -489,7 +489,18 @@ exact h₁.trans h₂
 
 ## Terms
 
-- Omit type annotations that are trivially inferred.
+- **Omit type annotations that are inferred**, in statements as well as in proofs. They lengthen the expression and tell the reader nothing new. This includes a type ascription `(t : T)` whose type is determined by another argument of the same expression. To check, remove the ascription and build. Keep it where elaboration fails or picks another type without it, as in `(2 : ℤ) - 3 < 0`, where the numerals would otherwise be natural numbers and the statement would still elaborate.
+
+  ```lean
+  variable {α : Type*} {s : Set α}
+
+  -- Avoid:
+  lemma subset_empty_iff' : s ⊆ (∅ : Set α) ↔ s = (∅ : Set α)
+
+  -- Prefer:
+  lemma subset_empty_iff' : s ⊆ ∅ ↔ s = ∅
+  ```
+
 - **`<|` over trailing parentheses**, whenever the argument runs to the end of the term: `exact Or.inr <| Or.inl h`, not `exact Or.inr (Or.inl h)`.
 - **Field notation where possible**: `t.f` rather than `Foo.f t`.
 - **Symbolic shorthand where it exists**: `⟦x⟧` rather than `Quotient.mk s x`.
