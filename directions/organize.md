@@ -13,7 +13,7 @@ This file is about modules, directories and namespaces. Where it conflicts with 
 - **Organize what is to be taken in.** If only some results are wanted, take those and what they depend on, and leave the rest of the source alone.
 - **Take a large source one main result at a time**, with everything it depends on, starting from the results others build on.
 - **Work in parallel where the parts do not depend on each other**, if the user agrees to it: families of modules for the map, upstream searches, destination files that do not import each other. Every agent gets the same brief, with the paths of these files and the directories agreed on, and the parts are checked together at the end. Run only one build at a time in a checkout, and change no file while it is being built.
-- **Check the license first.** If there is none, or it is not compatible with that of the target, stop and tell the user. Note which files come from a third party.
+- **Check the license first.** If there is none, or it is not compatible with that of the target, stop and tell the user. Note which files come from a third party. Every file that is taken in carries [the header for ported code](./style.md#ported-code), unless the source belongs to the organization.
 
 ## 1. Start from a build on the target's versions
 

@@ -12,9 +12,32 @@ Each rule serves a reader. Where following one to the letter makes the code wors
 
 ### Layout of a file
 
-- A file starts with `module`, imports with `public import`, and puts its module docstring before `@[expose] public section`.
+- A file starts with `module`, preceded only by the header of [ported code](#ported-code), imports with `public import`, and puts its module docstring before `@[expose] public section`.
 - The root module, which imports every file, is generated with `just mk-all`. Never edit it by hand. A file missing from it is not built, so its errors go unnoticed.
 - Import the specific modules a file needs, not all of `Mathlib`. Do not add an import for something already available through another one.
+
+### Ported code
+
+**A file with code ported from another library says so in a header, the first thing in the file**, with the license of that library. Licenses such as Apache 2.0 and MIT require their notices to be kept, and Apache 2.0 also requires changed files to say that they were changed. The `LICENSE` of the repository does not do this, and a mention in the pull request is not part of the code.
+
+```lean
+/-
+Copyright (c) 2025 Jane Doe. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Jane Doe
+
+Adapted from `Foo/Bar.lean` in https://github.com/example/foo at commit 0123abc, with changes.
+-/
+module
+```
+
+- **Code is ported if it was written from the code of the source**: copied, or translated to other definitions, names or tactics, also when little of the original text is left. A proof written from a paper, or a result only known to be formalized elsewhere, is not ported, and a paper is [cited](#citations) instead.
+- **Keep the notices of the source file as they are**: copyright, license, authors, and attributions to others, such as the paper or the library it was itself adapted from.
+- **If the source file has no notice, do not invent one.** No guessed copyright holder, year or author. Name the license its repository states, and write only what is known: `Released under Apache 2.0 license by its authors.`, followed by the line `Adapted from …`.
+- **The line `Adapted from …` names the file, the repository and the commit** it was taken from, and says `with changes` unless the code is unchanged. With several sources in one file, each has its own notices and its own line.
+- **Check the license before porting**: the `LICENSE` of the source, a `NOTICE` file beside it, and the header of the file itself, which may name another one. If there is none, or it is not that of the target repository, stop and ask the user, who decides whether it is compatible and where its text goes.
+- **The header goes where the code goes.** When ported declarations move to another file, or files are merged, the notices move with them. They are removed only with the last of the ported code.
+- This does not apply to code moved between the projects of the organization, except that a header already there is kept.
 
 ### Linters
 
