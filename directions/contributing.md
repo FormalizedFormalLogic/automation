@@ -186,6 +186,10 @@ Run `#check @name` on every new `axiom`, and compare the printed type with what 
 
 For each new declaration, `private` ones included, search Mathlib, Foundation, the sibling projects, this repository and its open pull requests, by content and not only by name. Know what you searched for. "I did not notice one" is not a search.
 
+### Ported code
+
+Does every file with code from another library carry the header with its license and origin? See [style.md](./style.md#ported-code). Name the source in the pull request body too.
+
 ### Hypotheses
 
 For each hypothesis and instance, `variable` ones included, say what fails without it. See [refactor.md](./refactor.md#hypotheses).
