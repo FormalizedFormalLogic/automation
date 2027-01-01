@@ -58,7 +58,7 @@ A hypothesis that is not used or can be weakened, or a conclusion that can be st
 - **What CI checks**: errors, warnings, linters, `sorry`, the axiom audit, the title.
 - **Taste.** If the directions do not decide it and you cannot say what goes wrong, leave it.
 - **Code the pull request does not touch**, unless the change makes it wrong or redundant.
-- **What was already raised** in an earlier comment, answered or not. Do not repeat a point in other words. If an answer is mistaken, that is a new point only when you have new evidence.
+- **What was already raised** in an earlier comment, answered or not. Do not repeat a point in other words. If an answer is mistaken, that is a new point only when you have new evidence. The exception is a point of an earlier automated review whose thread is still open: the next review takes it over, making it again if it still holds and saying why if it does not, so that what is open is in one place.
 - **What a maintainer rejected in an earlier review**, of any project, as far as the reason they gave applies here as well. If they gave none, this covers only practically the same point: the same kind, about the same declaration or the same situation. A rejection is about what is worth saying, not about what is true: never leave out wrong mathematics in another declaration because of one. What the maintainer who asks for the review wants looked at is reported in any case.
 - **Praise, summaries of the diff, and doubts about your own point.**
 

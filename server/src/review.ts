@@ -4,11 +4,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getLogger } from "@logtape/logtape";
 import type { z } from "zod";
-import { collect, pullRequest, Refused, rejections, Stuck } from "./evidence.ts";
+import { collect, openPoints, pullRequest, Refused, rejections, Stuck } from "./evidence.ts";
 import { LeanError, Project } from "./lean.ts";
 import { ask, type Model, ModelError } from "./models.ts";
 import { clock, step } from "./progress.ts";
-import { checkPrompt, type Finding, Findings, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
+import { checkPrompt, type Finding, Findings, FirstLook, repairPrompt, reviewPrompt, type Verdict, Verdicts } from "./prompts.ts";
 import settings from "./settings.ts";
 import {
   type Edit,
@@ -83,6 +83,8 @@ export interface Tools {
   language: Language;
   /** What the maintainer who asked said besides. */
   message: string;
+  /** How many points of earlier reviews are open. */
+  open: number;
 }
 
 /** The point with the outcome of its check, or nothing if it did not hold up. */
@@ -97,29 +99,39 @@ export async function settle(finding: Finding, tools: Tools, repairs = settings.
     if (!repairs) return null;
     const prompt = repairPrompt(finding, error.message, tools.language);
     const [repaired] = (await tools.ask(prompt, Findings)).findings;
-    return repaired ? settle(repaired, tools, repairs - 1) : null;
+    return repaired ? settle({ ...repaired, previous: finding.previous }, tools, repairs - 1) : null;
   }
 }
 
-export async function findPoints(tools: Tools): Promise<Point[]> {
+export async function findPoints(tools: Tools): Promise<Pick<Outcome, "points" | "obsolete">> {
   const deadline = clock() + settings.limits.job * 1000;
   step("looking for points");
-  const { findings } = await tools.ask(await reviewPrompt(tools.language, tools.message), Findings);
+  const prompt = await reviewPrompt(tools.language, tools.message, tools.open > 0);
+  const { findings: made, obsolete } = await tools.ask(prompt, FirstLook);
+  // An index that no open point has would lift the point over the limits on new ones.
+  const findings = made.map((one) => (one.previous === null || (one.previous >= 0 && one.previous < tools.open) ? one : { ...one, previous: null }));
   logger.info("{count} candidates", { count: findings.length });
-  if (!findings.length) return [];
+  if (!findings.length) return { points: [], obsolete };
   step(`trying to refute ${findings.length} candidates`);
-  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message), Verdicts);
+  const { verdicts } = await tools.ask(await checkPrompt(findings, tools.message, tools.language), Verdicts);
   for (const verdict of verdicts) logger.info("verdict {verdict}", { verdict });
+  for (const { index, keep, reason } of verdicts) {
+    const previous = findings[index]?.previous ?? null;
+    if (!keep && previous !== null) obsolete.push({ previous, reason });
+  }
+  // Those that are open already come first, and do not count against the limits on new ones.
+  const selected = select(findings, verdicts).sort((a, b) => Number(a.previous === null) - Number(b.previous === null));
   const points: Point[] = [];
-  const selected = select(findings, verdicts);
   for (const [index, finding] of selected.entries()) {
-    if (points.length === settings.points.total || clock() > deadline) break;
+    const fresh = points.filter(({ previous }) => previous === null);
+    if (clock() > deadline) break;
+    if (finding.previous === null && fresh.length === settings.points.total) break;
     step(`checking point ${index + 1} of ${selected.length}`);
     const point = await settle(finding, tools);
-    const questions = points.filter(({ checked }) => !checked).length;
-    if (point && (point.checked || questions < settings.points.unchecked)) points.push(point);
+    const questions = fresh.filter(({ checked }) => !checked).length;
+    if (point && (point.checked || point.previous !== null || questions < settings.points.unchecked)) points.push(point);
   }
-  return points;
+  return { points, obsolete };
 }
 
 async function build(project: Project, head: string): Promise<void> {
@@ -218,14 +230,18 @@ export async function review(state: string, repo: string, pr: number, wish: Wish
   return opened(state, repo, pr, async (pull) => {
     const { name: record, head } = pull;
     await Bun.write(join(pull.workspace, "rejections.json"), JSON.stringify(await rejections(), null, 1));
+    const earlier = await openPoints(repo, pr);
+    const listed = earlier.map(({ file, line, point }, index) => ({ index, file, line, point }));
+    if (earlier.length) await Bun.write(join(pull.workspace, "open-points.json"), JSON.stringify(listed, null, 1));
     const outcome = await withModel(async (model, name): Promise<Outcome> => {
-      const points = await findPoints({
+      const found = await findPoints({
         language,
         message,
+        open: earlier.length,
         ask: (prompt, schema) => pull.ask(model, prompt, schema),
         check: async (finding) => void (await pull.check(finding, settings.points.changed_lines)),
       });
-      return { record, head, model: name, language, request, points };
+      return { record, head, model: name, language, request, earlier, ...found };
     });
     await Bun.write(join(state, "records", `${record}.json`), JSON.stringify(outcome, null, 1));
     return writeUp(outcome, pull.diff, pull.read);

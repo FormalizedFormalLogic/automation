@@ -12,6 +12,8 @@ Before each build it looks at how much memory is free, on the machine and below 
 
 When a maintainer accepts a point, it makes that change on the pull request as it is then: with what was proposed if that still fits, and otherwise by asking the model for it. If the maintainer asked for more along with it, the model is always asked, and does both or neither. The change may be of any size, unlike what a review proposes by itself. It is handed over to be committed only if the whole project builds with it. Changes accepted one after the other are therefore checked together.
 
+It also gives the model the points of earlier reviews of the pull request whose threads are still open. Those that still hold are made again, checked like any other, and those that do not are listed in the review; either way the worker resolves the old thread once the review is posted. One that could not be checked this time keeps its thread.
+
 Before each review it collects the points that maintainers rejected with `@ffl-automaton reject`, in all projects, from the comments on GitHub, and gives them to the model with their reasons. Nothing of this is stored here. If a project cannot be read, the log says so and the review goes on without its rejections.
 
 For an issue labelled `update-direction` it writes the change to the directions and hands it over to be opened as a pull request. Nothing is compiled for that.

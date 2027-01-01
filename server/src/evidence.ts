@@ -51,6 +51,70 @@ export async function reviewComment(repo: string, id: number) {
   return { file: data.path, line: data.line ?? data.original_line ?? null, text: data.body };
 }
 
+/** A point of an earlier review whose thread nobody has resolved. */
+export interface OpenPoint {
+  /** The comment that made it, and its address. */
+  comment: number;
+  url: string;
+  file: string;
+  /** Null if the line is no longer there. */
+  line: number | null;
+  point: string;
+}
+
+interface Threads {
+  repository: {
+    pullRequest: {
+      reviewThreads: {
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+        nodes: {
+          isResolved: boolean;
+          path: string;
+          line: number | null;
+          comments: { nodes: { databaseId: number; url: string; body: string; author: { __typename: string; login: string } | null }[] };
+        }[];
+      };
+    };
+  };
+}
+
+/** The points of the pull request that are still open. A review without them is better than none. */
+export async function openPoints(repo: string, pr: number): Promise<OpenPoint[]> {
+  const [owner, name] = repo.split("/") as [string, string];
+  // Only GraphQL says whether a thread is resolved.
+  const query = `query ($owner: String!, $name: String!, $pr: Int!, $after: String) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved path line comments(first: 1) { nodes { databaseId url body author { __typename login } } } }
+      }
+    } }
+  }`;
+  const found: OpenPoint[] = [];
+  try {
+    let after: string | null = null;
+    do {
+      const answer: Threads = await github.graphql(query, { owner, name, pr, after });
+      const { nodes, pageInfo } = answer.repository.pullRequest.reviewThreads;
+      for (const { isResolved, path, line, comments } of nodes) {
+        const first = comments.nodes[0];
+        // Anybody can copy the marker, but not write under the name of the App.
+        if (isResolved || first?.author?.__typename !== "Bot" || first.author.login !== "ffl-automaton") continue;
+        // An answer to a maintainer proposes nothing, and is left for them to read.
+        if (!recordOf(first.body) || first.body.startsWith("**answer**")) continue;
+        // What says how to reply, and the marker, are no part of the point.
+        const point = first.body.replace(/\s*(<sub>(?:(?!<sub>)[^])*<\/sub>\s*)?<!-- ffl-automaton:point [^>]*-->\s*$/, "");
+        found.push({ comment: first.databaseId, url: first.url, file: path, line, point });
+      }
+      after = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+    } while (after);
+  } catch (error) {
+    logger.warn("the open points of {repo}#{pr} could not be read", { repo, pr, error });
+    return [];
+  }
+  return found;
+}
+
 /** A point of an earlier review that a maintainer did not want. */
 interface Rejection {
   project: string;
