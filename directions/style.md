@@ -59,7 +59,7 @@ The libraries build with Mathlib's standard linter set and with `autoImplicit` o
 
 **As a rule, the directories of a project are those of [Foundation](https://github.com/FormalizedFormalLogic/Foundation).** A module sits at the path Foundation has, or would give it, with the library's name in place of `Foundation`: what belongs next to `Foundation/Foo/Bar.lean` goes under `<Library>/Foo/`. Someone who knows one project then finds their way in all of them, and a module can move to Foundation without a rewrite.
 
-- **Look at Foundation's tree before creating a file or a directory**, at the revision the project depends on, and use its names with its spelling and nesting.
+- **Look at Foundation's tree before creating a file or a directory**, at the revision the project depends on, and use its names with its spelling and nesting. Only a person's name in the name of a new file is written [with its diacritics](#declarations-1) even if Foundation transcribes it.
 - **Find the directory by the topic** (the theory, the calculus, the semantics), never by the kind of result or by the paper it comes from.
 - **Never invent a top-level directory for a theme.** One that Foundation has no directory for gets a subdirectory of the closest one.
 - **When Foundation reorganizes, follow it**, in a `refactor` pull request of its own.
@@ -444,6 +444,9 @@ lemma val_pred {n : ℕ} (h : 0 < n) : (pred n (h := h)).val = n - 1 := rfl
   - The rule is about theorems. An object whose established name contains a person's, such as a Cauchy sequence, keeps it: it is the name of the notion in the literature.
   - Existing theorems are not renamed in passing: that is a `refactor` of its own.
   - Titles of issues and pull requests may use the customary name.
+- **A person's name is written with its diacritics**, not in an ASCII transcription: `MöbiusFunction`, not `MoebiusFunction` or `MobiusFunction`. That is how the name is spelled, and with a single spelling one search finds every use. This holds for the names of declarations and files, for docstrings and comments, and for the text of issues and pull requests, also where older neighbours use a transcription. Lean accepts letters such as `ö` and `Ł` in identifiers without `«»`. To check, look at every person's name in the diff: no build or linter reports a transcription.
+  - The exception is a spelling that is not ours to choose: declarations of Mathlib and other dependencies, such as `ArithmeticFunction.moebius`, URLs, and keys of `references.yml`.
+  - Existing names are not changed in passing: that is a `refactor` of its own.
 - **A name claims no more than the statement**: no `_iff` for one direction, no `_eq` for an inequality, no `unique` without uniqueness.
 - **Look at neighbouring declarations first.** Agreement with them is worth more than a name that is better in isolation.
 - **Full names, not private abbreviations**: `LeastUpperBound`, not `LUB`, and likewise in the lemmas derived from it. Abbreviations the repository already uses are fine.

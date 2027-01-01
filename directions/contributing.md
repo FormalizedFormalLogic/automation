@@ -131,6 +131,8 @@ In the body of an issue or a pull request, **state each main result in a GitHub 
 
 In the text of issues, pull requests and comments, write mathematics in TeX and Lean in backticks, and **one paragraph per line**: GitHub renders `$…$` only when both ends are on the same line, so wrapping breaks formulas. (Docstrings are the opposite: Lean notation, wrapped at 100 characters.)
 
+Names of persons are written [with their diacritics](./style.md#declarations-1), in titles as well.
+
 GitHub also processes the inside of `$…$` as Markdown, which breaks some formulas:
 
 - **Write `\lt`, `\gt`, `\lbrace` and `\rbrace`** for `<`, `>`, `\{` and `\}`, and leave out the thin space `\,`. GitHub escapes `<` and `>`, and drops the backslash of the others.
