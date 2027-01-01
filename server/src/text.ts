@@ -11,6 +11,8 @@ export type Language = z.infer<typeof Language>;
 export interface Review {
   commit_id: string;
   body: string;
+  /** The comments of earlier reviews whose threads are resolved once this one is posted. */
+  resolve: number[];
   comments: {
     path: string;
     line: number;
@@ -40,6 +42,8 @@ export const WORDS = {
     checked: "Checked by Lean: the project builds with this change.",
     demonstrated: "Checked by Lean:",
     patch: "The change",
+    again: "[Raised before]({}), and still open.",
+    closed: "Closed points of earlier reviews that no longer apply:",
     accept: "If this is OK, reply `@ffl-automaton apply` to have it done, built and committed. To have more done with it, write that after the command: `@ffl-automaton apply Also add the corollary for …`. If not, reply `@ffl-automaton reject` with the reason, and later reviews take it into account.",
   },
   ja: {
@@ -51,11 +55,18 @@ export const WORDS = {
     checked: "Lean で確認済み：この変更でプロジェクト全体がビルドできます．",
     demonstrated: "Lean で確認済み：",
     patch: "変更内容",
+    again: "[以前の指摘]({})の再掲です．",
+    closed: "以前の指摘のうち，当てはまらなくなったので閉じたもの：",
     accept: "OK なら `@ffl-automaton apply` と返信してください．変更を当て，ビルドを確かめてからコミットします．併せてしてほしいことがあれば，`@ffl-automaton apply 更に…の系を追加` のように続けて書いてください．不要なら `@ffl-automaton reject 理由` と返信してください．以後のレビューで考慮します．",
   },
 } as const;
 
 export type Point = Finding & { checked: boolean };
+/** Where an open point of an earlier review is. */
+export interface Earlier {
+  comment: number;
+  url: string;
+}
 export type Edit = Finding["edits"][number];
 /** The text of a file at the head of the pull request. */
 export type Read = (file: string) => string;
@@ -68,6 +79,10 @@ export interface Outcome {
   /** The address of the comment that asked for it, if one did. */
   request: string | null;
   points: Point[];
+  /** The open points of earlier reviews, by the index that `previous` of a point refers to. */
+  earlier: Earlier[];
+  /** Those of them that no longer hold. */
+  obsolete: { previous: number; reason: string }[];
 }
 
 /** For each file, the lines of its new version that a diff shows, where GitHub takes comments. */
@@ -141,15 +156,18 @@ const covers = (lines: Set<number> | undefined, first: number, last: number) => 
   return first <= last;
 };
 
-export function writeUp({ record, head, model, language, request, points }: Outcome, diff: string, read: Read): Review {
+export function writeUp({ record, head, model, language, request, points, earlier, obsolete }: Outcome, diff: string, read: Read): Review {
   const words = WORDS[language];
   const shown = diffLines(diff);
   const comments: Review["comments"] = [];
   const loose: string[] = [];
+  const resolve: number[] = [];
   for (const [index, point] of points.entries()) {
     const lines = shown.get(point.file);
     const { start_line: first, line: last } = point;
     const parts = [`**${point.kind}** ${tame(point.comment.trim())}`];
+    const before = point.previous === null ? undefined : earlier[point.previous];
+    if (before) parts.push(words.again.replace("{}", before.url));
     if (point.checked && point.edits.length) {
       // Not as suggestions of GitHub: those are committed without a build.
       parts.push(brief(fenced(patch(point.edits, read), "diff"), words.patch), words.checked);
@@ -166,6 +184,8 @@ export function writeUp({ record, head, model, language, request, points }: Outc
     // An answer leaves nothing to do.
     const hint = point.kind === "answer" ? "" : `<sub>${words.accept}</sub>\n\n`;
     const range = first < last && covers(lines, first, last);
+    // A point without a line of its own has no thread to answer in, so then the old one stays.
+    if (before) resolve.push(before.comment);
     comments.push({
       path: point.file,
       line: last,
@@ -174,13 +194,22 @@ export function writeUp({ record, head, model, language, request, points }: Outc
       body: `${body}\n\n${hint}${marker(record, index)}`,
     });
   }
+  const closed: string[] = [];
+  for (const { previous, reason } of obsolete) {
+    const before = earlier[previous];
+    // One that is made again is not closed as obsolete, whatever else was said of it.
+    if (!before || points.some((point) => point.previous === previous) || resolve.includes(before.comment)) continue;
+    resolve.push(before.comment);
+    closed.push(`- ${before.url} ${tame(reason.trim().replace(/\s+/g, " "))}`);
+  }
   const count = points.length;
   const answers = request ? `<br>In answer to [this request](${request})` : "";
   const body = [
     words[count === 0 ? "none" : count === 1 ? "one" : "some"].replace("{}", String(count)),
     ...loose,
+    ...(closed.length ? [`${words.closed}\n\n${closed.join("\n")}`] : []),
     // In English in every language, like the kinds of the points.
     `<sub>Automated review by \`${model}\` at ${head.slice(0, 7)}${answers}</sub>\n${MARKER}`,
   ];
-  return { commit_id: head, body: body.join("\n\n"), comments };
+  return { commit_id: head, body: body.join("\n\n"), comments, resolve };
 }

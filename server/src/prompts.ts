@@ -35,9 +35,18 @@ export const Finding = z.strictObject({
   evidence: z.string().describe("files and declarations read; not posted"),
   edits: Edits.describe("the change proposed, or empty"),
   demonstration: z.string().nullable().describe("Lean code that proves the claim, or null"),
+  previous: z.int().nullable().describe("the index in open-points.json of the point that this makes again, or null"),
 });
 export type Finding = z.infer<typeof Finding>;
 export const Findings = z.strictObject({ findings: z.array(Finding) });
+
+/** What the first look returns. */
+export const FirstLook = z.strictObject({
+  findings: z.array(Finding),
+  obsolete: z
+    .array(z.strictObject({ previous: z.int(), reason: z.string().describe("why it no longer holds, in one sentence; posted") }))
+    .describe("the points in open-points.json that no longer hold"),
+});
 
 export const Verdict = z.strictObject({
   index: z.int(),
@@ -131,7 +140,18 @@ ${message}
 
 `;
 
-export const reviewPrompt = async (language: Language, message: string) => `\
+const OPEN = `\
+# Open points of earlier reviews
+
+\`open-points.json\` holds the points of earlier automated reviews of this pull request that are still open, \
+each with its \`index\`. Their threads are closed once this review is posted, so go through every one of them \
+first, against \`head/\` as it is now. If it still holds, make it again as a finding with its index as \
+\`previous\`, with the lines, edits and demonstration brought up to date. If it was dealt with or no longer \
+applies, list it in \`obsolete\`. The other points you find come on top, with \`previous\` null.
+
+`;
+
+export const reviewPrompt = async (language: Language, message: string, open: boolean) => `\
 Review a pull request to a Lean 4 project, following the directions below.
 
 ${LAYOUT}
@@ -140,13 +160,13 @@ ${WITH_LEAN}
 # Directions for the review
 
 ${await directions()}
-${asked(message)}# Output
+${asked(message)}${open ? OPEN : ""}# Output
 
 Return the points as \`findings\`, possibly none. Write each \`comment\` in ${WORDS[language].language}.
 
 ${ANSWER}`;
 
-export async function checkPrompt(findings: Finding[], message: string): Promise<string> {
+export async function checkPrompt(findings: Finding[], message: string, language: Language): Promise<string> {
   const listed = JSON.stringify(findings.map((finding, index) => ({ index, ...finding })), null, 1);
   return `\
 Another reviewer made the points listed at the end about a pull request to a Lean 4 project. Try to \
@@ -164,6 +184,16 @@ ${await directions()}
 ${
   message &&
   `# What the maintainer asked\n\nA point that answers this is wanted: drop it only if it is wrong.\n\n${message}\n\n`
+}${
+  findings.some(({ previous }) => previous !== null)
+    ? `# Points that are still open
+
+A point with \`previous\` was made by an earlier review, and is in \`open-points.json\` at that index. It does \
+not count as raised already. Drop it only if you confirmed that it is wrong or no longer applies: its \
+\`reason\` is then posted, so write it in ${WORDS[language].language}, in one sentence.
+
+`
+    : ""
 }# Output
 
 Return one verdict per point. \`keep\` is true only if you confirmed the point yourself and a \
@@ -193,7 +223,7 @@ ${error}
 
 Return the corrected point as the only element of \`findings\`, trying it with the tools first. If the \
 failure shows that the point is wrong, or it cannot be repaired without a much larger change, return \
-no findings. If a question remains that is worth asking without the proposal, return it with no \
+no findings. Keep \`previous\` as it is. If a question remains that is worth asking without the proposal, return it with no \
 edits and no demonstration. Keep the comment true to what is proposed, and in \
 ${WORDS[language].language}.
 

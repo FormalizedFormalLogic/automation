@@ -35,7 +35,7 @@ interface Result {
   /** A `failure` is empty if the server keeps the reason to itself. */
   outcome:
     | { started: true }
-    | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> }
+    | { review: Pick<RestEndpointMethodTypes["pulls"]["createReview"]["parameters"], "commit_id" | "body" | "comments"> & { resolve?: number[] } }
     | { commit: { head: string; files: { path: string; contents: string }[] } }
     | { held: { head: string; language: Language; message: string } }
     | { failure: string };
@@ -193,7 +193,9 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
   if (!env.REPOSITORIES.includes(repository)) throw new Error("not one of our repositories");
   const target = { owner: env.OWNER, repo: repository };
   const { data: installation } = await app.octokit.request("GET /repos/{owner}/{repo}/installation", target);
-  const github = await client(app, installation.id, target.repo, "commit" in outcome ? { contents: "write" } : { checks: "write" });
+  // GitHub wants the right to write contents of whoever resolves a thread.
+  const writes = "commit" in outcome || ("review" in outcome && !!outcome.review.resolve?.length);
+  const github = await client(app, installation.id, target.repo, { ...(writes && { contents: "write" }), ...(!("commit" in outcome) && { checks: "write" }) });
   const run = check ? { ...target, check_run_id: check } : null;
   if ("started" in outcome) {
     if (run) await github.rest.checks.update({ ...run, status: "in_progress" });
@@ -201,7 +203,7 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
   }
   if ("review" in outcome) {
     // Never a verdict, whatever else the result says.
-    const { commit_id, body, comments } = outcome.review;
+    const { commit_id, body, comments, resolve: earlier = [] } = outcome.review;
     const { data: review } = await github.rest.pulls.createReview({
       ...target,
       pull_number: pr,
@@ -214,6 +216,8 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
     const output = { title: body?.split("\n")[0] ?? "", summary: `The project builds. [The review](${review.html_url}) of ${commit_id}` };
     if (run) await settled(github.rest.checks.update({ ...run, conclusion: "success", details_url: review.html_url, output }));
     await settled(dashboard(env).release({ repository, number: pr }));
+    // Only now that the review is there: what it takes over from earlier ones is not lost if it fails.
+    await settled(resolve(github, target, pr, earlier));
     return true;
   }
   if ("held" in outcome) {
@@ -263,7 +267,7 @@ async function post(app: App, { repository, pr, comment, request, check, outcome
   try {
     const body = `Done in ${made.commit.oid}. The project builds with it.`;
     await github.rest.pulls.createReplyForReviewComment({ ...target, pull_number: pr, comment_id: comment, body });
-    await resolve(github, target, pr, comment);
+    await resolve(github, target, pr, [comment]);
   } catch (error) {
     console.error(error);
   }
@@ -579,23 +583,27 @@ async function settled(update: Promise<unknown>) {
   await update.catch((error) => console.error(error));
 }
 
-async function resolve(github: Octokit, target: { owner: string; repo: string }, pr: number, comment: number) {
+/** Resolve the threads that begin with these comments, if they are ours. */
+async function resolve(github: Octokit, target: { owner: string; repo: string }, pr: number, ids: number[]) {
+  if (!ids.length) return;
   const query = `query ($owner: String!, $repo: String!, $pr: Int!) {
     repository(owner: $owner, name: $repo) { pullRequest(number: $pr) {
-      reviewThreads(last: 100) { nodes { id comments(first: 1) { nodes { databaseId } } } }
+      reviewThreads(last: 100) { nodes { id comments(first: 1) { nodes { databaseId author { login } } } } }
     } }
   }`;
   interface Threads {
     repository: {
-      pullRequest: { reviewThreads: { nodes: { id: string; comments: { nodes: { databaseId: number }[] } }[] } };
+      pullRequest: { reviewThreads: { nodes: { id: string; comments: { nodes: { databaseId: number; author: { login: string } | null }[] } }[] } };
     };
   }
   const { repository } = await github.graphql<Threads>(query, { ...target, pr });
   const threads = repository.pullRequest.reviewThreads.nodes;
-  const thread = threads.find(({ comments }) => comments.nodes[0]?.databaseId === comment);
-  if (!thread) return;
+  const found = threads.filter(({ comments }) => {
+    const first = comments.nodes[0];
+    return first?.author?.login === "ffl-automaton" && ids.includes(first.databaseId);
+  });
   const mutation = `mutation ($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }`;
-  await github.graphql(mutation, { id: thread.id });
+  for (const { id } of found) await github.graphql(mutation, { id });
 }
 
 /** Put a request in the queue. As text, since a queue read over HTTP delivers JSON encoded in base64. */
@@ -787,7 +795,7 @@ function createApp(env: Env, context: ExecutionContext): App {
     // The comment itself is the memory of a rejection. The server takes only those with this reaction.
     const content = possible ? "eyes" : "confused";
     await github.rest.reactions.createForPullRequestReviewComment({ ...target, comment_id: comment.id, content });
-    if (possible && rejected) await resolve(github, target, pull.number, point.id);
+    if (possible && rejected) await resolve(github, target, pull.number, [point.id]);
   });
 
   return app;
