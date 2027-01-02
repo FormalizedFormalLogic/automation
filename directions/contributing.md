@@ -49,11 +49,19 @@ Any other issue is a theorem and takes two:
 
 ## Branches
 
-- Branch from `main` as `<n>-<slug>` for an issue, `<slug>` without one.
+- Branch from `main` as `<n>-<slug>` for an issue, `<slug>` without one. Work that needs a pull request not merged yet is [stacked on it](#stacked-pull-requests) instead.
 - **One topic per pull request.** A prerequisite refactor is its own pull request and lands first. New work bundled with a cleanup of what surrounds it is two topics. A definition with the lemmas that characterize it is one.
 - **Keep it to what one person can review**: about 5,000 changed lines at the very most, and normally far fewer. AI assistance with the review does not raise the limit. Split a larger development by topic, so that each part is useful when it lands alone.
 - **Size has to be paid for by use.** Someone maintains every line that lands. If the bulk of a development serves no result that anybody will use, submit the part that does, on its own. A large addition says in its body what it is for.
 - **Never push to `main`.** Never force-push over commits that are not yours. On a branch you did not create, use `--force-with-lease` against the tip you observed.
+
+### Stacked pull requests
+
+A pull request that needs the results of one that is not merged yet is stacked on it:
+
+- **Its base is the branch of the pull request it needs** (`gh pr create --draft --base <branch>`), and its own branch starts from there. The diff then shows only its own changes. With `main` as the base it shows those of every prerequisite as well, and writing "This branch contains #n" in the body does not make up for that.
+- **If it needs several that are independent of each other**, put those in one line first, each based on the one before, and take the topmost as the base. A pull request has only one base.
+- **It stays a draft until the pull requests below it have landed.** GitHub changes its base to `main` when the branch below is merged and deleted. Then merge `main` into the branch before marking it ready: pull requests are squash-merged, so the branch still has the original commits of those below, which `main` does not. Check that the diff shows only its own changes.
 
 ## Draft and ready
 
@@ -61,6 +69,7 @@ Any other issue is a theorem and takes two:
 
 Before marking it ready:
 
+- the pull requests it is [stacked on](#stacked-pull-requests), if any, have landed;
 - the work is complete, and title, body and [label](#labels) describe what is there now;
 - [the checks](#before-marking-a-pull-request-ready) pass, in CI too;
 - you have gone through [your own diff](#reviewing-your-own-diff) as it is now, and acted on what you found;
