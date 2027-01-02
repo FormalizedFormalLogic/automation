@@ -17,7 +17,11 @@ max_diff_bytes = 600000
 parallel = 2
 
 # Searched for duplicates, besides the dependencies of the project.
-siblings = ["Foundation", "AlphaCentauri", "BetaHydri", "Concatenation", "TertiaStruthionum"]
+siblings = ["Foundation", "AlphaCentauri", "Concatenation", "TertiaStruthionum"]
+
+# Projects that were taken into another one. They are not searched for duplicates, since their code is
+# moving there, but the points rejected in them still count.
+retired = ["BetaHydri"]
 
 [points]
 # At most this many are posted, and at most this many of them without a check by Lean.

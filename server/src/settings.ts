@@ -9,6 +9,7 @@ export default settings as {
   max_diff_bytes: number;
   parallel: number;
   siblings: string[];
+  retired: string[];
   points: { total: number; unchecked: number; repairs: number; changed_lines: number };
   rejections: { since: string };
   accept: { repairs: number };
