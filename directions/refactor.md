@@ -4,7 +4,7 @@ What to watch for when improving code that already compiles. The target is [styl
 
 ## Scope
 
-- **No issue is needed** for refactoring, simplifying proofs, modest generalization, relocation, renaming or documentation. Branch from `main` and open a `refactor` pull request, which is the record.
+- **No issue is needed** for refactoring, simplifying proofs, modest generalization, relocation, renaming or documentation. Open a `refactor` pull request, which is the record, from a branch made [as usual](./contributing.md#branches).
 - **What counts is whether the mathematics was already there**, not whether names or paths move. A definition or theorem that adds a capability `main` did not have is new mathematics, and needs an issue.
 - **Refactor what you are already touching, and stop there.** A pull request that proves a theorem does not also reorganize the file it lives in: the reviewer can no longer tell the new from the moved. A larger cleanup, or a refactor that is a prerequisite, is its own pull request.
 - **One topic per refactor.** Renaming a family of lemmas and shortening unrelated proofs are two.
