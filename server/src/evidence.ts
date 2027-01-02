@@ -149,10 +149,11 @@ async function rejectionsIn(name: string): Promise<Rejection[]> {
 
 /** The points rejected in all projects. A review without some of them is better than none. */
 export async function rejections(): Promise<Rejection[]> {
-  const found = await Promise.allSettled(settings.siblings.map(rejectionsIn));
+  const projects = [...settings.siblings, ...settings.retired];
+  const found = await Promise.allSettled(projects.map(rejectionsIn));
   return found.flatMap((one, i) => {
     if (one.status === "fulfilled") return one.value;
-    logger.warn("the rejections in {project} could not be read", { project: settings.siblings[i], error: one.reason });
+    logger.warn("the rejections in {project} could not be read", { project: projects[i], error: one.reason });
     return [];
   });
 }
